@@ -1,0 +1,130 @@
+name: Integration Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  test-cold-cache:
+    name: Cold cache (first run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create test data
+        run: |
+          mkdir -p /tmp/test-cache
+          echo "hello world" > /tmp/test-cache/file1.txt
+          dd if=/dev/urandom of=/tmp/test-cache/random.bin bs=1024 count=100
+
+      - name: Cache with plakar
+        id: cache
+        uses: ./
+        with:
+          path: /tmp/test-cache
+          key: test-cold-${{ github.run_id }}-${{ github.run_attempt }}
+          pack-size: '10'
+
+      - name: Verify cold cache outputs
+        run: |
+          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
+          echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
+          if [ "${{ steps.cache.outputs.cache-hit }}" = "true" ]; then
+            echo "::error::Expected cache-hit to be false on cold cache"
+            exit 1
+          fi
+
+  test-warm-cache:
+    name: Warm cache (restore)
+    needs: test-cold-cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cache
+        id: cache
+        uses: ./
+        with:
+          path: /tmp/test-cache
+          key: test-cold-${{ github.run_id }}-${{ github.run_attempt }}
+          pack-size: '10'
+
+      - name: Verify warm cache outputs
+        run: |
+          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
+          echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
+          echo "cache-matched-key: ${{ steps.cache.outputs.cache-matched-key }}"
+          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit to be true on warm cache"
+            exit 1
+          fi
+          if [ ! -f /tmp/test-cache/file1.txt ]; then
+            echo "::error::Expected file1.txt to be restored"
+            exit 1
+          fi
+          if [ "$(cat /tmp/test-cache/file1.txt)" != "hello world" ]; then
+            echo "::error::file1.txt content mismatch"
+            exit 1
+          fi
+
+  test-restore-keys:
+    name: Restore keys (prefix match)
+    needs: test-cold-cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore with prefix key
+        id: cache
+        uses: ./
+        with:
+          path: /tmp/test-cache
+          key: test-different-key-${{ github.run_id }}
+          restore-keys: |
+            test-cold-${{ github.run_id }}
+          pack-size: '10'
+
+      - name: Verify prefix match
+        run: |
+          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
+          echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
+          echo "cache-matched-key: ${{ steps.cache.outputs.cache-matched-key }}"
+          if [ "${{ steps.cache.outputs.cache-hit }}" = "true" ]; then
+            echo "::error::Expected cache-hit to be false (prefix match, not exact)"
+            exit 1
+          fi
+          if [ "${{ steps.cache.outputs.cache-restored }}" != "true" ]; then
+            echo "::error::Expected cache-restored to be true via prefix match"
+            exit 1
+          fi
+
+  test-save-false:
+    name: Restore-only (save: false)
+    needs: test-cold-cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cache without save
+        id: cache
+        uses: ./
+        with:
+          path: /tmp/test-cache
+          key: test-cold-${{ github.run_id }}-${{ github.run_attempt }}
+          save: 'false'
+          pack-size: '10'
+
+      - name: Verify restore-only
+        run: |
+          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
+          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit to be true"
+            exit 1
+          fi

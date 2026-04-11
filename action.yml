@@ -1,0 +1,75 @@
+name: 'Plakar Cache'
+description: 'Cache artifacts with content-aware deduplication powered by Plakar — drop-in replacement for actions/cache'
+author: 'PlakarKorp'
+
+inputs:
+  path:
+    description: 'A list of files, directories, and wildcard patterns to cache and restore (newline-separated)'
+    required: true
+  key:
+    description: 'An explicit key for restoring and saving the cache'
+    required: true
+  restore-keys:
+    description: 'An ordered newline-separated list of prefix-matched keys for fallback restore'
+    required: false
+  save:
+    description: 'Whether to save the cache in the post step (true/false)'
+    required: false
+    default: 'true'
+  pack-size:
+    description: 'Target pack size in MB for Plakar chunking'
+    required: false
+    default: '25'
+  plakar-version:
+    description: 'Plakar binary version to use (e.g. "1.0.6" or "latest")'
+    required: false
+    default: 'latest'
+  storage-backend:
+    description: 'Storage backend: github, azure, or s3'
+    required: false
+    default: 'github'
+  azure-connection-string:
+    description: 'Azure Blob Storage connection string (required when storage-backend is azure)'
+    required: false
+  azure-container:
+    description: 'Azure Blob container name'
+    required: false
+    default: 'plakar-cache'
+  s3-endpoint:
+    description: 'S3-compatible endpoint URL (required when storage-backend is s3)'
+    required: false
+  s3-bucket:
+    description: 'S3 bucket name (required when storage-backend is s3)'
+    required: false
+  s3-region:
+    description: 'S3 region'
+    required: false
+    default: 'us-east-1'
+  s3-access-key-id:
+    description: 'S3 access key ID (required when storage-backend is s3)'
+    required: false
+  s3-secret-access-key:
+    description: 'S3 secret access key (required when storage-backend is s3)'
+    required: false
+
+outputs:
+  cache-hit:
+    description: 'A boolean value indicating an exact match was found for the primary key'
+  cache-matched-key:
+    description: 'The cache key that was matched during restore'
+  cache-restored:
+    description: 'A boolean value indicating whether any cache was restored'
+  cache-size:
+    description: 'Size of data transferred in bytes'
+  dedup-ratio:
+    description: 'Deduplication ratio achieved (e.g. "2.5x")'
+
+runs:
+  using: 'node20'
+  main: 'dist/main/index.js'
+  post: 'dist/post/index.js'
+  post-if: success()
+
+branding:
+  icon: 'archive'
+  color: 'blue'
