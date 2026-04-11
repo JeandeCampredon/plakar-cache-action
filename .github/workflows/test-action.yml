@@ -42,6 +42,22 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Restore bun cache (plakar — cold miss expected)
+        id: bun-cache
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.BUN_KEY }}
+          pack-size: '25'
+
+      - name: Restore NuGet cache (plakar — cold miss expected)
+        id: nuget-cache
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.NUGET_KEY }}
+          pack-size: '25'
+
       - name: Install bun test fixture dependencies (timed)
         id: bun-install
         run: |
@@ -64,22 +80,6 @@ jobs:
           echo "=== dotnet restore took ${DURATION}s ==="
           echo "=== NuGet packages size ==="
           du -sh test/fixture-dotnet/packages
-
-      - name: Cache bun packages (plakar)
-        id: bun-cache
-        uses: ./
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ env.BUN_KEY }}
-          pack-size: '25'
-
-      - name: Cache NuGet packages (plakar)
-        id: nuget-cache
-        uses: ./
-        with:
-          path: test/fixture-dotnet/packages
-          key: ${{ env.NUGET_KEY }}
-          pack-size: '25'
 
       - name: Verify cold cache outputs
         run: |
@@ -350,6 +350,20 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Restore bun cache (actions/cache — cold miss expected)
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.GH_BUN_KEY }}
+
+      - name: Restore NuGet cache (actions/cache — cold miss expected)
+        id: nuget-cache
+        uses: actions/cache@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.GH_NUGET_KEY }}
+
       - name: Install bun test fixture dependencies (timed)
         id: bun-install
         run: |
@@ -372,20 +386,6 @@ jobs:
           echo "=== dotnet restore took ${DURATION}s ==="
           echo "=== NuGet packages size ==="
           du -sh test/fixture-dotnet/packages
-
-      - name: Cache bun packages (actions/cache)
-        id: bun-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ env.GH_BUN_KEY }}
-
-      - name: Cache NuGet packages (actions/cache)
-        id: nuget-cache
-        uses: actions/cache@v4
-        with:
-          path: test/fixture-dotnet/packages
-          key: ${{ env.GH_NUGET_KEY }}
 
       - name: Report cold cache outputs
         run: |
