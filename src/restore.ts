@@ -1,4 +1,6 @@
 import * as core from '@actions/core'
+import * as io from '@actions/io'
+import * as path from 'path'
 import type { Config } from './config'
 import { Outputs, REPO_DIR } from './constants'
 import { installPlakar } from './plakar/installer'
@@ -72,18 +74,17 @@ export async function restore(config: Config): Promise<void> {
     return
   }
 
-  // Step 7: Download all packs
+  // Step 7: Download all packs directly into the repo structure
   core.info(`Downloading ${index.packs.length} packs...`)
   let totalSize = 0
 
   for (const pack of index.packs) {
-    const destPath = `${REPO_DIR}/${pack.relativePath}`
+    const destPath = path.join(REPO_DIR, pack.relativePath)
+    await io.mkdirP(path.dirname(destPath))
     const success = await storage.downloadPack(pack, destPath)
     if (!success) {
       throw new Error(`Failed to download pack: ${pack.hash}`)
     }
-    // Place the pack into the repo structure
-    await repo.restoreRepoFile(pack.relativePath, destPath)
     totalSize += pack.sizeBytes
   }
 

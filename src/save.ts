@@ -52,6 +52,7 @@ export async function save(config: Config): Promise<void> {
 
   // Step 4: Initialize plakar and storage
   const repo = new PlakarRepository(repoDir)
+  await repo.initialize()
   const cli = repo.getCLI()
   const storage = createStorageBackend(config)
 

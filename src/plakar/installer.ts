@@ -1,6 +1,7 @@
 import * as core from '@actions/core'
 import * as tc from '@actions/tool-cache'
 import * as exec from '@actions/exec'
+import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { PLAKAR_TOOL_NAME } from '../constants'
@@ -70,18 +71,51 @@ export async function installPlakar(versionInput: string): Promise<string> {
   core.info('Extracting plakar...')
   const extractedDir = await tc.extractTar(downloadPath)
 
-  // Find the plakar binary in the extracted directory
-  const cachedDir = await tc.cacheDir(extractedDir, PLAKAR_TOOL_NAME, version)
+  // Find the plakar binary — it may be at the root or in a subdirectory
+  let binaryDir = extractedDir
+  if (!fs.existsSync(path.join(binaryDir, 'plakar'))) {
+    const entries = fs.readdirSync(extractedDir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const candidate = path.join(extractedDir, entry.name, 'plakar')
+        if (fs.existsSync(candidate)) {
+          binaryDir = path.join(extractedDir, entry.name)
+          break
+        }
+      }
+    }
+  }
+
+  // Ensure binary is executable
+  const binaryPath = path.join(binaryDir, 'plakar')
+  if (!fs.existsSync(binaryPath)) {
+    throw new Error(
+      `plakar binary not found in extracted archive at ${extractedDir}`
+    )
+  }
+  await exec.exec('chmod', ['+x', binaryPath])
+
+  const cachedDir = await tc.cacheDir(binaryDir, PLAKAR_TOOL_NAME, version)
   core.addPath(cachedDir)
 
   // Verify installation
   const { exitCode, stdout } = await exec.getExecOutput('plakar', ['version'], {
     silent: true,
+    ignoreReturnCode: true,
   })
   if (exitCode !== 0) {
-    throw new Error('Failed to verify plakar installation')
+    // Some versions use --version instead
+    const alt = await exec.getExecOutput('plakar', ['--version'], {
+      silent: true,
+      ignoreReturnCode: true,
+    })
+    if (alt.exitCode !== 0) {
+      throw new Error('Failed to verify plakar installation')
+    }
+    core.info(`Installed plakar: ${alt.stdout.trim()}`)
+  } else {
+    core.info(`Installed plakar: ${stdout.trim()}`)
   }
-  core.info(`Installed plakar: ${stdout.trim()}`)
 
   return version
 }

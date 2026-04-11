@@ -416,7 +416,9 @@ exports.installPlakar = installPlakar;
 const core = __importStar(__nccwpck_require__(37484));
 const tc = __importStar(__nccwpck_require__(33472));
 const exec = __importStar(__nccwpck_require__(95236));
+const fs = __importStar(__nccwpck_require__(79896));
 const os = __importStar(__nccwpck_require__(70857));
+const path = __importStar(__nccwpck_require__(16928));
 const constants_1 = __nccwpck_require__(88729);
 function getPlatform() {
     switch (os.platform()) {
@@ -471,17 +473,47 @@ async function installPlakar(versionInput) {
     const downloadPath = await tc.downloadTool(downloadUrl);
     core.info('Extracting plakar...');
     const extractedDir = await tc.extractTar(downloadPath);
-    // Find the plakar binary in the extracted directory
-    const cachedDir = await tc.cacheDir(extractedDir, constants_1.PLAKAR_TOOL_NAME, version);
+    // Find the plakar binary — it may be at the root or in a subdirectory
+    let binaryDir = extractedDir;
+    if (!fs.existsSync(path.join(binaryDir, 'plakar'))) {
+        const entries = fs.readdirSync(extractedDir, { withFileTypes: true });
+        for (const entry of entries) {
+            if (entry.isDirectory()) {
+                const candidate = path.join(extractedDir, entry.name, 'plakar');
+                if (fs.existsSync(candidate)) {
+                    binaryDir = path.join(extractedDir, entry.name);
+                    break;
+                }
+            }
+        }
+    }
+    // Ensure binary is executable
+    const binaryPath = path.join(binaryDir, 'plakar');
+    if (!fs.existsSync(binaryPath)) {
+        throw new Error(`plakar binary not found in extracted archive at ${extractedDir}`);
+    }
+    await exec.exec('chmod', ['+x', binaryPath]);
+    const cachedDir = await tc.cacheDir(binaryDir, constants_1.PLAKAR_TOOL_NAME, version);
     core.addPath(cachedDir);
     // Verify installation
     const { exitCode, stdout } = await exec.getExecOutput('plakar', ['version'], {
         silent: true,
+        ignoreReturnCode: true,
     });
     if (exitCode !== 0) {
-        throw new Error('Failed to verify plakar installation');
+        // Some versions use --version instead
+        const alt = await exec.getExecOutput('plakar', ['--version'], {
+            silent: true,
+            ignoreReturnCode: true,
+        });
+        if (alt.exitCode !== 0) {
+            throw new Error('Failed to verify plakar installation');
+        }
+        core.info(`Installed plakar: ${alt.stdout.trim()}`);
     }
-    core.info(`Installed plakar: ${stdout.trim()}`);
+    else {
+        core.info(`Installed plakar: ${stdout.trim()}`);
+    }
     return version;
 }
 //# sourceMappingURL=installer.js.map
@@ -662,6 +694,8 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.restore = restore;
 const core = __importStar(__nccwpck_require__(37484));
+const io = __importStar(__nccwpck_require__(94994));
+const path = __importStar(__nccwpck_require__(16928));
 const constants_1 = __nccwpck_require__(88729);
 const installer_1 = __nccwpck_require__(24026);
 const repository_1 = __nccwpck_require__(94280);
@@ -723,17 +757,16 @@ async function restore(config) {
         state.savePackManifest([]);
         return;
     }
-    // Step 7: Download all packs
+    // Step 7: Download all packs directly into the repo structure
     core.info(`Downloading ${index.packs.length} packs...`);
     let totalSize = 0;
     for (const pack of index.packs) {
-        const destPath = `${constants_1.REPO_DIR}/${pack.relativePath}`;
+        const destPath = path.join(constants_1.REPO_DIR, pack.relativePath);
+        await io.mkdirP(path.dirname(destPath));
         const success = await storage.downloadPack(pack, destPath);
         if (!success) {
             throw new Error(`Failed to download pack: ${pack.hash}`);
         }
-        // Place the pack into the repo structure
-        await repo.restoreRepoFile(pack.relativePath, destPath);
         totalSize += pack.sizeBytes;
     }
     core.info(`Downloaded ${index.packs.length} packs (${formatBytes(totalSize)})`);
@@ -904,10 +937,13 @@ class GitHubCacheStorage {
     getTransferPath(hash) {
         return path.join(constants_1.TRANSFER_DIR, hash);
     }
-    getIndexPath(key) {
-        // Sanitize key for filesystem use
-        const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
-        return path.join(constants_1.INDEX_DIR, `${safeKey}.json`);
+    /**
+     * Returns a canonical path for index files.
+     * Must be the same for save and restore so that @actions/cache
+     * computes an identical version hash (paths are part of the hash).
+     */
+    getIndexPath() {
+        return path.join(constants_1.INDEX_DIR, 'index.json');
     }
     async uploadPack(pack, filePath) {
         const cacheKey = `${constants_1.PACK_CACHE_PREFIX}${pack.hash}`;
@@ -965,7 +1001,7 @@ class GitHubCacheStorage {
     }
     async saveIndex(entry) {
         const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${entry.key}`;
-        const indexPath = this.getIndexPath(entry.key);
+        const indexPath = this.getIndexPath();
         await io.mkdirP(path.dirname(indexPath));
         await fs.promises.writeFile(indexPath, JSON.stringify(entry, null, 2));
         try {
@@ -987,7 +1023,7 @@ class GitHubCacheStorage {
     }
     async loadIndex(key) {
         const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${key}`;
-        const indexPath = this.getIndexPath(key);
+        const indexPath = this.getIndexPath();
         await io.mkdirP(path.dirname(indexPath));
         const restoredKey = await cache.restoreCache([indexPath], cacheKey);
         if (!restoredKey) {
@@ -1003,11 +1039,11 @@ class GitHubCacheStorage {
     }
     async loadIndexByPrefix(prefix) {
         const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${prefix}`;
-        const indexPath = this.getIndexPath(prefix);
+        const indexPath = this.getIndexPath();
         await io.mkdirP(path.dirname(indexPath));
-        // Use restoreKeys for prefix matching
-        const restoredKey = await cache.restoreCache([indexPath], cacheKey, [cacheKey] // prefix match
-        );
+        // Use restoreKeys for prefix matching — the primary key won't match
+        // exactly, but the restore-key prefix will find the closest entry
+        const restoredKey = await cache.restoreCache([indexPath], cacheKey, [cacheKey]);
         if (!restoredKey) {
             return null;
         }

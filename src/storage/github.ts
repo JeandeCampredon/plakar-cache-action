@@ -16,10 +16,13 @@ export class GitHubCacheStorage implements StorageBackend {
     return path.join(TRANSFER_DIR, hash)
   }
 
-  private getIndexPath(key: string): string {
-    // Sanitize key for filesystem use
-    const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_')
-    return path.join(INDEX_DIR, `${safeKey}.json`)
+  /**
+   * Returns a canonical path for index files.
+   * Must be the same for save and restore so that @actions/cache
+   * computes an identical version hash (paths are part of the hash).
+   */
+  private getIndexPath(): string {
+    return path.join(INDEX_DIR, 'index.json')
   }
 
   async uploadPack(pack: PackFile, filePath: string): Promise<boolean> {
@@ -93,7 +96,7 @@ export class GitHubCacheStorage implements StorageBackend {
 
   async saveIndex(entry: IndexEntry): Promise<void> {
     const cacheKey = `${INDEX_CACHE_PREFIX}${entry.key}`
-    const indexPath = this.getIndexPath(entry.key)
+    const indexPath = this.getIndexPath()
 
     await io.mkdirP(path.dirname(indexPath))
     await fs.promises.writeFile(indexPath, JSON.stringify(entry, null, 2))
@@ -120,7 +123,7 @@ export class GitHubCacheStorage implements StorageBackend {
 
   async loadIndex(key: string): Promise<IndexEntry | null> {
     const cacheKey = `${INDEX_CACHE_PREFIX}${key}`
-    const indexPath = this.getIndexPath(key)
+    const indexPath = this.getIndexPath()
 
     await io.mkdirP(path.dirname(indexPath))
 
@@ -139,15 +142,16 @@ export class GitHubCacheStorage implements StorageBackend {
 
   async loadIndexByPrefix(prefix: string): Promise<IndexEntry | null> {
     const cacheKey = `${INDEX_CACHE_PREFIX}${prefix}`
-    const indexPath = this.getIndexPath(prefix)
+    const indexPath = this.getIndexPath()
 
     await io.mkdirP(path.dirname(indexPath))
 
-    // Use restoreKeys for prefix matching
+    // Use restoreKeys for prefix matching — the primary key won't match
+    // exactly, but the restore-key prefix will find the closest entry
     const restoredKey = await cache.restoreCache(
       [indexPath],
       cacheKey,
-      [cacheKey] // prefix match
+      [cacheKey]
     )
     if (!restoredKey) {
       return null

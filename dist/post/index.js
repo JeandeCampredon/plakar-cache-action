@@ -591,6 +591,7 @@ async function save(config) {
     }
     // Step 4: Initialize plakar and storage
     const repo = new repository_1.PlakarRepository(repoDir);
+    await repo.initialize();
     const cli = repo.getCLI();
     const storage = createStorageBackend(config);
     // Step 5: Create snapshot of current paths
@@ -787,10 +788,13 @@ class GitHubCacheStorage {
     getTransferPath(hash) {
         return path.join(constants_1.TRANSFER_DIR, hash);
     }
-    getIndexPath(key) {
-        // Sanitize key for filesystem use
-        const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_');
-        return path.join(constants_1.INDEX_DIR, `${safeKey}.json`);
+    /**
+     * Returns a canonical path for index files.
+     * Must be the same for save and restore so that @actions/cache
+     * computes an identical version hash (paths are part of the hash).
+     */
+    getIndexPath() {
+        return path.join(constants_1.INDEX_DIR, 'index.json');
     }
     async uploadPack(pack, filePath) {
         const cacheKey = `${constants_1.PACK_CACHE_PREFIX}${pack.hash}`;
@@ -848,7 +852,7 @@ class GitHubCacheStorage {
     }
     async saveIndex(entry) {
         const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${entry.key}`;
-        const indexPath = this.getIndexPath(entry.key);
+        const indexPath = this.getIndexPath();
         await io.mkdirP(path.dirname(indexPath));
         await fs.promises.writeFile(indexPath, JSON.stringify(entry, null, 2));
         try {
@@ -870,7 +874,7 @@ class GitHubCacheStorage {
     }
     async loadIndex(key) {
         const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${key}`;
-        const indexPath = this.getIndexPath(key);
+        const indexPath = this.getIndexPath();
         await io.mkdirP(path.dirname(indexPath));
         const restoredKey = await cache.restoreCache([indexPath], cacheKey);
         if (!restoredKey) {
@@ -886,11 +890,11 @@ class GitHubCacheStorage {
     }
     async loadIndexByPrefix(prefix) {
         const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${prefix}`;
-        const indexPath = this.getIndexPath(prefix);
+        const indexPath = this.getIndexPath();
         await io.mkdirP(path.dirname(indexPath));
-        // Use restoreKeys for prefix matching
-        const restoredKey = await cache.restoreCache([indexPath], cacheKey, [cacheKey] // prefix match
-        );
+        // Use restoreKeys for prefix matching — the primary key won't match
+        // exactly, but the restore-key prefix will find the closest entry
+        const restoredKey = await cache.restoreCache([indexPath], cacheKey, [cacheKey]);
         if (!restoredKey) {
             return null;
         }
