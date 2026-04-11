@@ -102,9 +102,17 @@ export async function restore(config: Config): Promise<void> {
   )
 
   // Step 8: Restore files using plakar (repo was reconstructed from packs)
+  // plakar restore -to <dir> creates <dir>/<backed-up-dir-name>/...
+  // so we must restore to the PARENT of each backed-up path to place
+  // files at their original location.
   const repo = new PlakarRepository(REPO_DIR)
   const cli = repo.getCLI()
-  await cli.restore(index.snapshotId, '/')
+  for (const cachePath of config.paths) {
+    const absPath = path.resolve(cachePath)
+    const parentDir = path.dirname(absPath)
+    core.info(`Restoring to parent dir: ${parentDir} (for ${cachePath})`)
+    await cli.restore(index.snapshotId, parentDir)
+  }
 
   // Step 9: Set outputs
   core.setOutput(Outputs.CacheHit, exactMatch.toString())
