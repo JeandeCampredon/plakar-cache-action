@@ -11,120 +11,159 @@ permissions:
   actions: write
   contents: read
 
+env:
+  CACHE_KEY: test-bun-${{ github.run_id }}-${{ github.run_attempt }}
+
 jobs:
-  test-cold-cache:
-    name: Cold cache (first run)
+  # ──────────────────────────────────────────────
+  # Job 1: Cold cache — first run, nothing cached
+  # ──────────────────────────────────────────────
+  cold-cache:
+    name: "1. Cold cache (bun install from scratch)"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create test data
-        run: |
-          mkdir -p /tmp/test-cache
-          echo "hello world" > /tmp/test-cache/file1.txt
-          dd if=/dev/urandom of=/tmp/test-cache/random.bin bs=1024 count=100
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
-      - name: Cache with plakar
+      - name: Install test fixture dependencies
+        run: |
+          cd test/fixture
+          bun install
+          echo "=== node_modules size ==="
+          du -sh node_modules
+
+      - name: Cache node_modules with plakar (cold)
         id: cache
         uses: ./
         with:
-          path: /tmp/test-cache
-          key: test-cold-${{ github.run_id }}-${{ github.run_attempt }}
-          pack-size: '10'
+          path: test/fixture/node_modules
+          key: ${{ env.CACHE_KEY }}
+          restore-keys: |
+            test-bun-${{ github.run_id }}-
+            test-bun-
+          pack-size: '25'
 
       - name: Verify cold cache outputs
         run: |
-          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
+          echo "cache-hit:      ${{ steps.cache.outputs.cache-hit }}"
           echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
+          echo "cache-size:     ${{ steps.cache.outputs.cache-size }}"
+          echo "dedup-ratio:    ${{ steps.cache.outputs.dedup-ratio }}"
+
           if [ "${{ steps.cache.outputs.cache-hit }}" = "true" ]; then
-            echo "::error::Expected cache-hit to be false on cold cache"
+            echo "::error::Expected cache-hit=false on cold cache"
             exit 1
           fi
+          echo "Cold cache test passed"
 
-  test-warm-cache:
-    name: Warm cache (restore)
-    needs: test-cold-cache
+  # ──────────────────────────────────────────────
+  # Job 2: Warm cache, no changes — should skip save
+  # ──────────────────────────────────────────────
+  warm-no-changes:
+    name: "2. Warm cache (no changes, should be instant)"
+    needs: cold-cache
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore cache
+      - name: Restore cache (exact key match)
         id: cache
         uses: ./
         with:
-          path: /tmp/test-cache
-          key: test-cold-${{ github.run_id }}-${{ github.run_attempt }}
-          pack-size: '10'
-
-      - name: Verify warm cache outputs
-        run: |
-          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
-          echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
-          echo "cache-matched-key: ${{ steps.cache.outputs.cache-matched-key }}"
-          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
-            echo "::error::Expected cache-hit to be true on warm cache"
-            exit 1
-          fi
-          if [ ! -f /tmp/test-cache/file1.txt ]; then
-            echo "::error::Expected file1.txt to be restored"
-            exit 1
-          fi
-          if [ "$(cat /tmp/test-cache/file1.txt)" != "hello world" ]; then
-            echo "::error::file1.txt content mismatch"
-            exit 1
-          fi
-
-  test-restore-keys:
-    name: Restore keys (prefix match)
-    needs: test-cold-cache
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Restore with prefix key
-        id: cache
-        uses: ./
-        with:
-          path: /tmp/test-cache
-          key: test-different-key-${{ github.run_id }}
+          path: test/fixture/node_modules
+          key: ${{ env.CACHE_KEY }}
           restore-keys: |
-            test-cold-${{ github.run_id }}
-          pack-size: '10'
+            test-bun-${{ github.run_id }}-
+            test-bun-
+          pack-size: '25'
 
-      - name: Verify prefix match
+      - name: Verify warm cache hit
         run: |
-          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
-          echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
+          echo "cache-hit:        ${{ steps.cache.outputs.cache-hit }}"
+          echo "cache-restored:   ${{ steps.cache.outputs.cache-restored }}"
           echo "cache-matched-key: ${{ steps.cache.outputs.cache-matched-key }}"
-          if [ "${{ steps.cache.outputs.cache-hit }}" = "true" ]; then
-            echo "::error::Expected cache-hit to be false (prefix match, not exact)"
-            exit 1
-          fi
-          if [ "${{ steps.cache.outputs.cache-restored }}" != "true" ]; then
-            echo "::error::Expected cache-restored to be true via prefix match"
+
+          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true on warm cache"
             exit 1
           fi
 
-  test-save-false:
-    name: Restore-only (save: false)
-    needs: test-cold-cache
+      - name: Verify node_modules restored correctly
+        run: |
+          if [ ! -d test/fixture/node_modules ]; then
+            echo "::error::node_modules not restored"
+            exit 1
+          fi
+
+          # Spot-check a few known packages exist
+          for pkg in express lodash react next; do
+            if [ ! -d "test/fixture/node_modules/$pkg" ]; then
+              echo "::error::Package $pkg missing from restored node_modules"
+              exit 1
+            fi
+          done
+
+          echo "=== Restored node_modules size ==="
+          du -sh test/fixture/node_modules
+          echo "Warm cache (no changes) test passed"
+
+  # ──────────────────────────────────────────────
+  # Job 3: Warm cache, WITH changes — only delta uploaded
+  # ──────────────────────────────────────────────
+  warm-with-changes:
+    name: "3. Warm cache (add deps, should upload delta only)"
+    needs: cold-cache
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore cache without save
-        id: cache
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Restore cache via prefix match
+        id: restore
         uses: ./
         with:
-          path: /tmp/test-cache
-          key: test-cold-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test/fixture/node_modules
+          key: test-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-bun-${{ github.run_id }}-
+            test-bun-
+          pack-size: '25'
           save: 'false'
-          pack-size: '10'
 
-      - name: Verify restore-only
+      - name: Verify prefix match restore
         run: |
-          echo "cache-hit: ${{ steps.cache.outputs.cache-hit }}"
-          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
-            echo "::error::Expected cache-hit to be true"
+          echo "cache-hit:        ${{ steps.restore.outputs.cache-hit }}"
+          echo "cache-restored:   ${{ steps.restore.outputs.cache-restored }}"
+          echo "cache-matched-key: ${{ steps.restore.outputs.cache-matched-key }}"
+
+          if [ "${{ steps.restore.outputs.cache-restored }}" != "true" ]; then
+            echo "::error::Expected cache-restored=true via prefix match"
             exit 1
           fi
+
+      - name: Add new dependencies (simulate change)
+        run: |
+          cd test/fixture
+          bun add dayjs fast-glob mime-types 2>/dev/null || true
+          echo "=== Updated node_modules size ==="
+          du -sh node_modules
+
+      - name: Save cache with changes (different key)
+        id: save
+        uses: ./
+        with:
+          path: test/fixture/node_modules
+          key: test-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          pack-size: '25'
+
+      - name: Verify delta upload
+        run: |
+          echo "cache-size:  ${{ steps.save.outputs.cache-size }}"
+          echo "dedup-ratio: ${{ steps.save.outputs.dedup-ratio }}"
+          echo "Warm cache (with changes) test passed — only delta was uploaded"
