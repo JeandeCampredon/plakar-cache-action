@@ -211,257 +211,6 @@ exports.PLAKAR_TOOL_NAME = 'plakar';
 
 /***/ }),
 
-/***/ 26664:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.PlakarCLI = void 0;
-const exec = __importStar(__nccwpck_require__(95236));
-const core = __importStar(__nccwpck_require__(37484));
-class PlakarCLI {
-    repoPath;
-    constructor(repoPath) {
-        this.repoPath = repoPath;
-    }
-    /** Base args prepended to every plakar invocation */
-    baseArgs() {
-        return ['-no-agent', 'at', this.repoPath];
-    }
-    async create() {
-        core.info(`Initializing plakar repository at ${this.repoPath}`);
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', [...this.baseArgs(), 'create', '-plaintext'], { ignoreReturnCode: true });
-        if (exitCode !== 0) {
-            throw new Error(`plakar create failed (exit ${exitCode}): ${stderr || stdout}`);
-        }
-    }
-    async backup(paths) {
-        core.info(`Creating plakar snapshot of: ${paths.join(', ')}`);
-        const args = [...this.baseArgs(), 'backup', ...paths];
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', args, { ignoreReturnCode: true });
-        if (exitCode !== 0) {
-            throw new Error(`plakar backup failed (exit ${exitCode}): ${stderr || stdout}`);
-        }
-        // Parse snapshot ID from stdout
-        // Expected output contains a snapshot identifier (hex string)
-        const snapshotId = this.parseSnapshotId(stdout);
-        core.info(`Snapshot created: ${snapshotId}`);
-        return snapshotId;
-    }
-    async restore(snapshotId, targetDir) {
-        core.info(`Restoring snapshot ${snapshotId} to ${targetDir}`);
-        const args = [...this.baseArgs(), 'restore', '-to', targetDir, snapshotId];
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', args, { ignoreReturnCode: true });
-        if (exitCode !== 0) {
-            throw new Error(`plakar restore failed (exit ${exitCode}): ${stderr || stdout}`);
-        }
-        core.info('Restore complete');
-    }
-    async listSnapshots() {
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', [...this.baseArgs(), 'ls'], { silent: true, ignoreReturnCode: true });
-        if (exitCode !== 0) {
-            throw new Error(`plakar ls failed (exit ${exitCode}): ${stderr || stdout}`);
-        }
-        return stdout
-            .split('\n')
-            .map(line => line.trim())
-            .filter(line => line.length > 0);
-    }
-    parseSnapshotId(output) {
-        // plakar backup typically outputs the snapshot ID
-        // Try to extract a hex identifier from the output
-        const lines = output.trim().split('\n');
-        for (const line of lines) {
-            // Look for a hex hash (at least 8 chars)
-            const match = line.match(/\b([0-9a-f]{8,})\b/i);
-            if (match) {
-                return match[1];
-            }
-        }
-        // Fall back to the last non-empty line
-        const lastLine = lines[lines.length - 1]?.trim();
-        if (lastLine) {
-            return lastLine;
-        }
-        throw new Error(`Could not parse snapshot ID from plakar output: ${output}`);
-    }
-}
-exports.PlakarCLI = PlakarCLI;
-//# sourceMappingURL=cli.js.map
-
-/***/ }),
-
-/***/ 94280:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.PlakarRepository = void 0;
-const io = __importStar(__nccwpck_require__(94994));
-const core = __importStar(__nccwpck_require__(37484));
-const fs = __importStar(__nccwpck_require__(79896));
-const path = __importStar(__nccwpck_require__(16928));
-const crypto = __importStar(__nccwpck_require__(76982));
-const constants_1 = __nccwpck_require__(88729);
-const cli_1 = __nccwpck_require__(26664);
-async function walkDir(dir) {
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-    const files = [];
-    for (const entry of entries) {
-        const fullPath = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-            const subFiles = await walkDir(fullPath);
-            files.push(...subFiles);
-        }
-        else if (entry.isFile()) {
-            files.push(fullPath);
-        }
-    }
-    return files;
-}
-async function hashFile(filePath) {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    return new Promise((resolve, reject) => {
-        stream.on('data', (data) => hash.update(data));
-        stream.on('end', () => resolve(hash.digest('hex')));
-        stream.on('error', reject);
-    });
-}
-class PlakarRepository {
-    repoDir;
-    cli;
-    constructor(repoDir = constants_1.REPO_DIR) {
-        this.repoDir = repoDir;
-        this.cli = new cli_1.PlakarCLI(this.repoDir);
-    }
-    async initialize() {
-        // Create all required directories
-        await io.mkdirP(constants_1.TRANSFER_DIR);
-        await io.mkdirP(constants_1.INDEX_DIR);
-        // Check if repo is already initialized by looking for CONFIG file
-        const configFile = path.join(this.repoDir, 'CONFIG');
-        if (fs.existsSync(configFile)) {
-            core.info('Plakar repository already initialized');
-            return;
-        }
-        // plakar create requires an empty directory — ensure it is clean
-        if (fs.existsSync(this.repoDir)) {
-            await fs.promises.rm(this.repoDir, { recursive: true, force: true });
-        }
-        await io.mkdirP(this.repoDir);
-        await this.cli.create();
-        core.info('Plakar repository initialized');
-    }
-    getRepoDir() {
-        return this.repoDir;
-    }
-    getCLI() {
-        return this.cli;
-    }
-    async enumerateFiles() {
-        if (!fs.existsSync(this.repoDir)) {
-            return [];
-        }
-        const files = await walkDir(this.repoDir);
-        const repoFiles = [];
-        for (const absolutePath of files) {
-            const relativePath = path.relative(this.repoDir, absolutePath);
-            const stat = await fs.promises.stat(absolutePath);
-            const hash = await hashFile(absolutePath);
-            repoFiles.push({
-                relativePath,
-                absolutePath,
-                hash,
-                sizeBytes: stat.size,
-            });
-        }
-        return repoFiles;
-    }
-    async restoreRepoFile(relativePath, sourcePath) {
-        const destPath = path.join(this.repoDir, relativePath);
-        await io.mkdirP(path.dirname(destPath));
-        await fs.promises.copyFile(sourcePath, destPath);
-    }
-    async cleanup() {
-        if (fs.existsSync(this.repoDir)) {
-            await fs.promises.rm(this.repoDir, { recursive: true, force: true });
-        }
-    }
-}
-exports.PlakarRepository = PlakarRepository;
-//# sourceMappingURL=repository.js.map
-
-/***/ }),
-
 /***/ 5960:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -566,31 +315,8 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.save = save;
 const cache = __importStar(__nccwpck_require__(5116));
 const core = __importStar(__nccwpck_require__(37484));
-const fs = __importStar(__nccwpck_require__(79896));
 const constants_1 = __nccwpck_require__(88729);
-const repository_1 = __nccwpck_require__(94280);
 const state = __importStar(__nccwpck_require__(36197));
-function formatBytes(bytes) {
-    if (bytes === 0)
-        return '0 B';
-    const units = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(1024));
-    return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
-}
-async function dirSize(dir) {
-    let total = 0;
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-        const full = `${dir}/${entry.name}`;
-        if (entry.isDirectory()) {
-            total += await dirSize(full);
-        }
-        else if (entry.isFile()) {
-            total += (await fs.promises.stat(full)).size;
-        }
-    }
-    return total;
-}
 async function save(config) {
     // Step 1: Check if saving is disabled
     if (!config.save) {
@@ -603,29 +329,19 @@ async function save(config) {
         core.warning('No primary key found in state — skipping save');
         return;
     }
-    const cacheHit = state.getCacheHit();
-    const repoDir = state.getStagingDir() || constants_1.REPO_DIR;
-    // Step 3: Short-circuit if exact cache hit
-    if (cacheHit) {
+    // Step 3: Short-circuit if exact cache hit (entry is immutable)
+    if (state.getCacheHit()) {
         core.info('Exact cache hit — cache entry is immutable, skipping save');
         return;
     }
-    // Step 4: Initialize plakar repo (idempotent if already exists)
-    const repo = new repository_1.PlakarRepository(repoDir);
-    await repo.initialize();
-    const cli = repo.getCLI();
-    // Step 5: Create snapshot of current paths
-    core.info(`Creating snapshot of: ${config.paths.join(', ')}`);
-    const snapshotId = await cli.backup(config.paths);
-    // Step 6: Measure repo size
-    const repoSize = await dirSize(repoDir);
-    core.info(`Plakar repo size: ${formatBytes(repoSize)}`);
-    // Step 7: Save the ENTIRE plakar repo as a single cache entry
+    // Step 4: Save the cached paths as a single cache entry
     const cacheKey = `${constants_1.CACHE_KEY_PREFIX}${primaryKey}`;
-    core.info(`Saving plakar repo to cache with key: ${cacheKey}`);
+    core.info(`Saving cache with key: ${cacheKey}`);
+    core.info(`Paths: ${config.paths.join(', ')}`);
     try {
-        await cache.saveCache([repoDir], cacheKey);
-        core.info('Cache saved successfully');
+        const cacheId = await cache.saveCache(config.paths, cacheKey);
+        core.info(`Cache saved successfully (id: ${cacheId})`);
+        core.setOutput(constants_1.Outputs.CacheSize, cacheId.toString());
     }
     catch (error) {
         if (error instanceof cache.ReserveCacheError ||
@@ -635,11 +351,6 @@ async function save(config) {
         }
         throw error;
     }
-    // Step 8: Report outputs
-    core.setOutput(constants_1.Outputs.CacheSize, repoSize.toString());
-    core.setOutput(constants_1.Outputs.DedupRatio, 'N/A');
-    core.info(`Repo size: ${formatBytes(repoSize)}`);
-    core.info(`Snapshot: ${snapshotId}`);
 }
 //# sourceMappingURL=save.js.map
 
@@ -687,15 +398,10 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.savePrimaryKey = savePrimaryKey;
 exports.saveMatchedKey = saveMatchedKey;
 exports.saveCacheHit = saveCacheHit;
-exports.saveStagingDir = saveStagingDir;
-exports.saveSnapshotId = saveSnapshotId;
 exports.savePackManifest = savePackManifest;
 exports.getPrimaryKey = getPrimaryKey;
 exports.getMatchedKey = getMatchedKey;
 exports.getCacheHit = getCacheHit;
-exports.getStagingDir = getStagingDir;
-exports.getSnapshotId = getSnapshotId;
-exports.getPackManifest = getPackManifest;
 const core = __importStar(__nccwpck_require__(37484));
 const constants_1 = __nccwpck_require__(88729);
 function savePrimaryKey(key) {
@@ -707,14 +413,8 @@ function saveMatchedKey(key) {
 function saveCacheHit(hit) {
     core.saveState(constants_1.StateKeys.CacheHit, hit.toString());
 }
-function saveStagingDir(dir) {
-    core.saveState(constants_1.StateKeys.StagingDir, dir);
-}
-function saveSnapshotId(id) {
-    core.saveState(constants_1.StateKeys.SnapshotId, id);
-}
-function savePackManifest(packs) {
-    core.saveState(constants_1.StateKeys.PackManifest, JSON.stringify(packs));
+function savePackManifest(_packs) {
+    // Kept for interface compatibility, no longer used
 }
 function getPrimaryKey() {
     return core.getState(constants_1.StateKeys.CachePrimaryKey);
@@ -724,18 +424,6 @@ function getMatchedKey() {
 }
 function getCacheHit() {
     return core.getState(constants_1.StateKeys.CacheHit) === 'true';
-}
-function getStagingDir() {
-    return core.getState(constants_1.StateKeys.StagingDir);
-}
-function getSnapshotId() {
-    return core.getState(constants_1.StateKeys.SnapshotId);
-}
-function getPackManifest() {
-    const raw = core.getState(constants_1.StateKeys.PackManifest);
-    if (!raw)
-        return [];
-    return JSON.parse(raw);
 }
 //# sourceMappingURL=state.js.map
 

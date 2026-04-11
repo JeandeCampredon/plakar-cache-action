@@ -29,19 +29,8 @@ describe('state', () => {
     expect(stateModule.getCacheHit()).toBe(true)
   })
 
-  it('saves and retrieves pack manifest', () => {
-    const packs = [
-      { hash: 'abc', relativePath: 'obj/a', sizeBytes: 100 },
-      { hash: 'def', relativePath: 'obj/d', sizeBytes: 200 },
-    ]
-    stateModule.savePackManifest(packs)
-
-    const retrieved = stateModule.getPackManifest()
-    expect(retrieved).toEqual(packs)
-  })
-
-  it('returns empty array when no pack manifest', () => {
-    const packs = stateModule.getPackManifest()
-    expect(packs).toEqual([])
+  it('saves and retrieves matched key', () => {
+    stateModule.saveMatchedKey('matched-key-123')
+    expect(stateModule.getMatchedKey()).toBe('matched-key-123')
   })
 })
