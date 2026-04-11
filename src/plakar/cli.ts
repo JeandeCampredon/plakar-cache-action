@@ -4,14 +4,19 @@ import * as core from '@actions/core'
 export class PlakarCLI {
   constructor(private repoPath: string) {}
 
+  /** Base args prepended to every plakar invocation */
+  private baseArgs(): string[] {
+    return ['-no-agent', 'at', this.repoPath]
+  }
+
   async create(): Promise<void> {
     core.info(`Initializing plakar repository at ${this.repoPath}`)
-    await exec.exec('plakar', ['at', this.repoPath, 'create'])
+    await exec.exec('plakar', [...this.baseArgs(), 'create', '-plaintext'])
   }
 
   async backup(paths: string[]): Promise<string> {
     core.info(`Creating plakar snapshot of: ${paths.join(', ')}`)
-    const args = ['at', this.repoPath, 'backup', ...paths]
+    const args = [...this.baseArgs(), 'backup', ...paths]
     const { exitCode, stdout, stderr } = await exec.getExecOutput(
       'plakar',
       args
@@ -29,7 +34,7 @@ export class PlakarCLI {
 
   async restore(snapshotId: string, targetDir: string): Promise<void> {
     core.info(`Restoring snapshot ${snapshotId} to ${targetDir}`)
-    const args = ['at', this.repoPath, 'restore', '-to', targetDir, snapshotId]
+    const args = [...this.baseArgs(), 'restore', '-to', targetDir, snapshotId]
     const { exitCode, stderr } = await exec.getExecOutput('plakar', args)
     if (exitCode !== 0) {
       throw new Error(`plakar restore failed: ${stderr}`)
@@ -40,7 +45,7 @@ export class PlakarCLI {
   async listSnapshots(): Promise<string[]> {
     const { exitCode, stdout, stderr } = await exec.getExecOutput(
       'plakar',
-      ['at', this.repoPath, 'ls'],
+      [...this.baseArgs(), 'ls'],
       { silent: true }
     )
     if (exitCode !== 0) {

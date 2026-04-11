@@ -257,13 +257,17 @@ class PlakarCLI {
     constructor(repoPath) {
         this.repoPath = repoPath;
     }
+    /** Base args prepended to every plakar invocation */
+    baseArgs() {
+        return ['-no-agent', 'at', this.repoPath];
+    }
     async create() {
         core.info(`Initializing plakar repository at ${this.repoPath}`);
-        await exec.exec('plakar', ['at', this.repoPath, 'create']);
+        await exec.exec('plakar', [...this.baseArgs(), 'create', '-plaintext']);
     }
     async backup(paths) {
         core.info(`Creating plakar snapshot of: ${paths.join(', ')}`);
-        const args = ['at', this.repoPath, 'backup', ...paths];
+        const args = [...this.baseArgs(), 'backup', ...paths];
         const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', args);
         if (exitCode !== 0) {
             throw new Error(`plakar backup failed: ${stderr}`);
@@ -276,7 +280,7 @@ class PlakarCLI {
     }
     async restore(snapshotId, targetDir) {
         core.info(`Restoring snapshot ${snapshotId} to ${targetDir}`);
-        const args = ['at', this.repoPath, 'restore', '-to', targetDir, snapshotId];
+        const args = [...this.baseArgs(), 'restore', '-to', targetDir, snapshotId];
         const { exitCode, stderr } = await exec.getExecOutput('plakar', args);
         if (exitCode !== 0) {
             throw new Error(`plakar restore failed: ${stderr}`);
@@ -284,7 +288,7 @@ class PlakarCLI {
         core.info('Restore complete');
     }
     async listSnapshots() {
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', ['at', this.repoPath, 'ls'], { silent: true });
+        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', [...this.baseArgs(), 'ls'], { silent: true });
         if (exitCode !== 0) {
             throw new Error(`plakar ls failed: ${stderr}`);
         }
