@@ -1,6 +1,6 @@
 name: 'Plakar Cache'
 description: 'Cache artifacts with content-aware deduplication powered by Plakar — drop-in replacement for actions/cache'
-author: 'PlakarKorp'
+author: 'plakar-cache-action contributors'
 
 inputs:
   path:
