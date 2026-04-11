@@ -404,9 +404,9 @@ class PlakarRepository {
         await io.mkdirP(this.repoDir);
         await io.mkdirP(constants_1.TRANSFER_DIR);
         await io.mkdirP(constants_1.INDEX_DIR);
-        // Check if repo is already initialized by looking for state directory
-        const stateDir = path.join(this.repoDir, 'state');
-        if (fs.existsSync(stateDir)) {
+        // Check if repo is already initialized by looking for CONFIG or states dir
+        const configFile = path.join(this.repoDir, 'CONFIG');
+        if (fs.existsSync(configFile)) {
             core.info('Plakar repository already initialized');
             return;
         }
@@ -502,8 +502,13 @@ async function run() {
         await (0, save_1.save)(config);
     }
     catch (error) {
-        // Save failures should not fail the workflow
-        core.warning(`plakar-cache save failed: ${error instanceof Error ? error.message : String(error)}`);
+        // Log the full error for debugging, but don't fail the workflow
+        const msg = error instanceof Error ? error.message : String(error);
+        const stack = error instanceof Error ? error.stack : undefined;
+        core.warning(`plakar-cache save failed: ${msg}`);
+        if (stack) {
+            core.info(stack);
+        }
     }
 }
 run();

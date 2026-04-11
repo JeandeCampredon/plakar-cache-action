@@ -53,9 +53,9 @@ export class PlakarRepository {
     await io.mkdirP(TRANSFER_DIR)
     await io.mkdirP(INDEX_DIR)
 
-    // Check if repo is already initialized by looking for state directory
-    const stateDir = path.join(this.repoDir, 'state')
-    if (fs.existsSync(stateDir)) {
+    // Check if repo is already initialized by looking for CONFIG or states dir
+    const configFile = path.join(this.repoDir, 'CONFIG')
+    if (fs.existsSync(configFile)) {
       core.info('Plakar repository already initialized')
       return
     }

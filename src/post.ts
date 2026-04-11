@@ -7,10 +7,13 @@ async function run(): Promise<void> {
     const config = parseConfig()
     await save(config)
   } catch (error) {
-    // Save failures should not fail the workflow
-    core.warning(
-      `plakar-cache save failed: ${error instanceof Error ? error.message : String(error)}`
-    )
+    // Log the full error for debugging, but don't fail the workflow
+    const msg = error instanceof Error ? error.message : String(error)
+    const stack = error instanceof Error ? error.stack : undefined
+    core.warning(`plakar-cache save failed: ${msg}`)
+    if (stack) {
+      core.info(stack)
+    }
   }
 }
 
