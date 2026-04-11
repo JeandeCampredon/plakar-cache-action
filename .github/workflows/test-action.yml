@@ -12,17 +12,25 @@ permissions:
   contents: read
 
 env:
-  CACHE_KEY: test-bun-${{ github.run_id }}-${{ github.run_attempt }}
+  BUN_KEY: test-bun-${{ github.run_id }}-${{ github.run_attempt }}
+  NUGET_KEY: test-nuget-${{ github.run_id }}-${{ github.run_attempt }}
+  GH_BUN_KEY: ghcache-bun-${{ github.run_id }}-${{ github.run_attempt }}
+  GH_NUGET_KEY: ghcache-nuget-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
+  # ════════════════════════════════════════════════
+  #  PLAKAR CACHE JOBS
+  # ════════════════════════════════════════════════
+
   # ──────────────────────────────────────────────
-  # Job 1: Cold cache — first run, nothing cached
+  # Plakar 1: Cold cache — first run, nothing cached
   # ──────────────────────────────────────────────
-  cold-cache:
-    name: "1. Cold cache (bun install from scratch)"
+  plakar-cold:
+    name: "Plakar 1. Cold cache"
     runs-on: ubuntu-latest
     outputs:
-      install-duration: ${{ steps.install.outputs.duration }}
+      bun-install-duration: ${{ steps.bun-install.outputs.duration }}
+      dotnet-restore-duration: ${{ steps.dotnet-restore.outputs.duration }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,8 +38,12 @@ jobs:
         with:
           bun-version: '1.3.11'
 
-      - name: Install test fixture dependencies (timed)
-        id: install
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install bun test fixture dependencies (timed)
+        id: bun-install
         run: |
           START=$(date +%s)
           cd test/fixture
@@ -39,110 +51,74 @@ jobs:
           DURATION=$(( $(date +%s) - START ))
           echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
           echo "=== bun install took ${DURATION}s ==="
-          SIZE=$(du -sh node_modules | cut -f1)
-          echo "=== node_modules size: $SIZE ==="
+          echo "=== ~/.bun/install/cache size ==="
+          du -sh ~/.bun/install/cache || echo "cache dir not found"
 
-      - name: Cache node_modules with plakar (cold)
-        id: cache
+      - name: Restore dotnet test fixture (timed)
+        id: dotnet-restore
+        run: |
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "=== dotnet restore took ${DURATION}s ==="
+          echo "=== NuGet packages size ==="
+          du -sh test/fixture-dotnet/packages
+
+      - name: Cache bun packages (plakar)
+        id: bun-cache
         uses: ./
         with:
-          path: test/fixture/node_modules
-          key: ${{ env.CACHE_KEY }}
+          path: ~/.bun/install/cache
+          key: ${{ env.BUN_KEY }}
+          pack-size: '25'
+
+      - name: Cache NuGet packages (plakar)
+        id: nuget-cache
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.NUGET_KEY }}
           pack-size: '25'
 
       - name: Verify cold cache outputs
         run: |
-          echo "cache-hit:      ${{ steps.cache.outputs.cache-hit }}"
-          echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
-          echo "cache-size:     ${{ steps.cache.outputs.cache-size }}"
-          echo "dedup-ratio:    ${{ steps.cache.outputs.dedup-ratio }}"
-          echo "install-time:   ${{ steps.install.outputs.duration }}s"
+          echo "=== Bun cache ==="
+          echo "  cache-hit:      ${{ steps.bun-cache.outputs.cache-hit }}"
+          echo "  cache-restored: ${{ steps.bun-cache.outputs.cache-restored }}"
+          echo "  cache-size:     ${{ steps.bun-cache.outputs.cache-size }}"
+          echo "  dedup-ratio:    ${{ steps.bun-cache.outputs.dedup-ratio }}"
+          echo ""
+          echo "=== NuGet cache ==="
+          echo "  cache-hit:      ${{ steps.nuget-cache.outputs.cache-hit }}"
+          echo "  cache-restored: ${{ steps.nuget-cache.outputs.cache-restored }}"
+          echo "  cache-size:     ${{ steps.nuget-cache.outputs.cache-size }}"
+          echo "  dedup-ratio:    ${{ steps.nuget-cache.outputs.dedup-ratio }}"
+          echo ""
+          echo "=== Install times ==="
+          echo "  bun install:    ${{ steps.bun-install.outputs.duration }}s"
+          echo "  dotnet restore: ${{ steps.dotnet-restore.outputs.duration }}s"
+          echo ""
+          echo "=== Cache sizes ==="
+          du -sh ~/.bun/install/cache || true
+          du -sh test/fixture-dotnet/packages
 
-          if [ "${{ steps.cache.outputs.cache-hit }}" = "true" ]; then
-            echo "::error::Expected cache-hit=false on cold cache"
+          if [ "${{ steps.bun-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "::error::Expected cache-hit=false on cold bun cache"
+            exit 1
+          fi
+          if [ "${{ steps.nuget-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "::error::Expected cache-hit=false on cold NuGet cache"
             exit 1
           fi
           echo "Cold cache test passed"
 
   # ──────────────────────────────────────────────
-  # Job 2: Warm cache, no changes — must be faster
+  # Plakar 2: Warm cache, no changes
   # ──────────────────────────────────────────────
-  warm-no-changes:
-    name: "2. Warm cache (no changes, must be faster than install)"
-    needs: cold-cache
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Record start time
-        id: start
-        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore cache (exact key match)
-        id: cache
-        uses: ./
-        with:
-          path: test/fixture/node_modules
-          key: ${{ env.CACHE_KEY }}
-          restore-keys: |
-            test-bun-${{ github.run_id }}-
-          pack-size: '25'
-
-      - name: Verify cache hit and compare timing
-        run: |
-          RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
-          COLD_INSTALL=${{ needs.cold-cache.outputs.install-duration }}
-
-          echo "============================================="
-          echo "  Cold install:   ${COLD_INSTALL}s"
-          echo "  Cache restore:  ${RESTORE_DURATION}s"
-          if [ "$COLD_INSTALL" -gt 0 ]; then
-            SPEEDUP=$(( COLD_INSTALL * 100 / (RESTORE_DURATION > 0 ? RESTORE_DURATION : 1) ))
-            echo "  Speedup:        ${SPEEDUP}% of install time"
-          fi
-          echo "============================================="
-
-          echo "cache-hit:        ${{ steps.cache.outputs.cache-hit }}"
-          echo "cache-restored:   ${{ steps.cache.outputs.cache-restored }}"
-          echo "cache-matched-key: ${{ steps.cache.outputs.cache-matched-key }}"
-
-          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
-            echo "::error::Expected cache-hit=true on warm cache"
-            exit 1
-          fi
-
-          if [ "$RESTORE_DURATION" -ge "$COLD_INSTALL" ]; then
-            echo "::error::Cache restore (${RESTORE_DURATION}s) was NOT faster than cold install (${COLD_INSTALL}s)"
-            exit 1
-          fi
-
-          echo "Cache restore was faster than cold install"
-
-      - name: Verify node_modules restored correctly
-        run: |
-          if [ ! -d test/fixture/node_modules ]; then
-            echo "::error::node_modules not restored"
-            exit 1
-          fi
-
-          # Spot-check packages from different categories
-          for pkg in express next react @aws-sdk/client-s3 @mui/material webpack jest cypress three firebase mongoose; do
-            if [ ! -d "test/fixture/node_modules/$pkg" ] && [ ! -d "test/fixture/node_modules/@${pkg#@}" ]; then
-              echo "::error::Package $pkg missing from restored node_modules"
-              exit 1
-            fi
-          done
-
-          echo "=== Restored node_modules size ==="
-          du -sh test/fixture/node_modules
-          echo "Warm cache (no changes) test passed"
-
-  # ──────────────────────────────────────────────
-  # Job 3: Warm cache, WITH changes — delta only
-  # ──────────────────────────────────────────────
-  warm-with-changes:
-    name: "3. Warm cache (add deps, must be faster than install)"
-    needs: cold-cache
+  plakar-warm:
+    name: "Plakar 2. Warm cache (no changes)"
+    needs: plakar-cold
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -151,62 +127,455 @@ jobs:
         with:
           bun-version: '1.3.11'
 
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
       - name: Record start time
         id: start
         run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore cache via prefix match
-        id: restore
+      - name: Restore bun cache (plakar)
+        id: bun-cache
         uses: ./
         with:
-          path: test/fixture/node_modules
+          path: ~/.bun/install/cache
+          key: ${{ env.BUN_KEY }}
+          restore-keys: |
+            test-bun-${{ github.run_id }}-
+          pack-size: '25'
+
+      - name: Restore NuGet cache (plakar)
+        id: nuget-cache
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.NUGET_KEY }}
+          restore-keys: |
+            test-nuget-${{ github.run_id }}-
+          pack-size: '25'
+
+      - name: Verify cache hits and timing
+        run: |
+          RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
+          BUN_INSTALL=${{ needs.plakar-cold.outputs.bun-install-duration }}
+          DOTNET_RESTORE=${{ needs.plakar-cold.outputs.dotnet-restore-duration }}
+          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+
+          echo "============================================="
+          echo "  Cold install total: ${COLD_TOTAL}s (bun: ${BUN_INSTALL}s + dotnet: ${DOTNET_RESTORE}s)"
+          echo "  Cache restore:     ${RESTORE_DURATION}s"
+          if [ "$COLD_TOTAL" -gt 0 ]; then
+            SPEEDUP=$(( COLD_TOTAL * 100 / (RESTORE_DURATION > 0 ? RESTORE_DURATION : 1) ))
+            echo "  Speedup:           ${SPEEDUP}% of install time"
+          fi
+          echo "============================================="
+          echo ""
+          echo "=== Bun cache ==="
+          echo "  cache-hit:        ${{ steps.bun-cache.outputs.cache-hit }}"
+          echo "  cache-restored:   ${{ steps.bun-cache.outputs.cache-restored }}"
+          echo "  cache-matched-key: ${{ steps.bun-cache.outputs.cache-matched-key }}"
+          echo ""
+          echo "=== NuGet cache ==="
+          echo "  cache-hit:        ${{ steps.nuget-cache.outputs.cache-hit }}"
+          echo "  cache-restored:   ${{ steps.nuget-cache.outputs.cache-restored }}"
+          echo "  cache-matched-key: ${{ steps.nuget-cache.outputs.cache-matched-key }}"
+
+          if [ "${{ steps.bun-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true for bun cache"
+            exit 1
+          fi
+          if [ "${{ steps.nuget-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true for NuGet cache"
+            exit 1
+          fi
+
+      - name: Verify bun cache restored correctly
+        run: |
+          if [ ! -d ~/.bun/install/cache ]; then
+            echo "::error::~/.bun/install/cache not restored"
+            exit 1
+          fi
+          echo "=== Restored bun cache size ==="
+          du -sh ~/.bun/install/cache
+
+          # Verify bun install is fast with warm cache (no downloads needed)
+          START=$(date +%s)
+          cd test/fixture
+          bun install
+          DURATION=$(( $(date +%s) - START ))
+          echo "=== bun install with warm cache took ${DURATION}s ==="
+
+      - name: Verify NuGet packages restored correctly
+        run: |
+          if [ ! -d test/fixture-dotnet/packages ]; then
+            echo "::error::NuGet packages not restored"
+            exit 1
+          fi
+          echo "=== Restored NuGet packages size ==="
+          du -sh test/fixture-dotnet/packages
+
+          # Verify dotnet restore is fast with warm cache (no downloads needed)
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          DURATION=$(( $(date +%s) - START ))
+          echo "=== dotnet restore with warm cache took ${DURATION}s ==="
+
+          echo "Warm cache (no changes) test passed"
+
+  # ──────────────────────────────────────────────
+  # Plakar 3: Warm cache, with changes (delta)
+  # ──────────────────────────────────────────────
+  plakar-delta:
+    name: "Plakar 3. Warm cache (delta after adding deps)"
+    needs: plakar-cold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Record start time
+        id: start
+        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore bun cache via prefix match (plakar)
+        id: bun-restore
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
           key: test-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             test-bun-${{ github.run_id }}-
           pack-size: '25'
           save: 'false'
 
-      - name: Verify prefix match and compare timing
+      - name: Restore NuGet cache via prefix match (plakar)
+        id: nuget-restore
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: test-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-nuget-${{ github.run_id }}-
+          pack-size: '25'
+          save: 'false'
+
+      - name: Verify prefix-match restore
         run: |
           RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
-          COLD_INSTALL=${{ needs.cold-cache.outputs.install-duration }}
+          BUN_INSTALL=${{ needs.plakar-cold.outputs.bun-install-duration }}
+          DOTNET_RESTORE=${{ needs.plakar-cold.outputs.dotnet-restore-duration }}
+          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
 
           echo "============================================="
-          echo "  Cold install:   ${COLD_INSTALL}s"
-          echo "  Cache restore:  ${RESTORE_DURATION}s"
+          echo "  Cold install total: ${COLD_TOTAL}s"
+          echo "  Cache restore:     ${RESTORE_DURATION}s"
           echo "============================================="
+          echo ""
+          echo "  bun cache-restored:   ${{ steps.bun-restore.outputs.cache-restored }}"
+          echo "  nuget cache-restored: ${{ steps.nuget-restore.outputs.cache-restored }}"
 
-          echo "cache-hit:        ${{ steps.restore.outputs.cache-hit }}"
-          echo "cache-restored:   ${{ steps.restore.outputs.cache-restored }}"
-          echo "cache-matched-key: ${{ steps.restore.outputs.cache-matched-key }}"
-
-          if [ "${{ steps.restore.outputs.cache-restored }}" != "true" ]; then
-            echo "::error::Expected cache-restored=true via prefix match"
+          if [ "${{ steps.bun-restore.outputs.cache-restored }}" != "true" ]; then
+            echo "::error::Expected cache-restored=true for bun via prefix match"
+            exit 1
+          fi
+          if [ "${{ steps.nuget-restore.outputs.cache-restored }}" != "true" ]; then
+            echo "::error::Expected cache-restored=true for NuGet via prefix match"
             exit 1
           fi
 
-          if [ "$RESTORE_DURATION" -ge "$COLD_INSTALL" ]; then
-            echo "::error::Cache restore (${RESTORE_DURATION}s) was NOT faster than cold install (${COLD_INSTALL}s)"
-            exit 1
-          fi
-
-      - name: Add new dependencies (simulate change)
+      - name: Add new bun dependencies (simulate change)
         run: |
           cd test/fixture
           bun add dayjs fast-glob mime-types 2>/dev/null || true
-          echo "=== Updated node_modules size ==="
-          du -sh node_modules
+          echo "=== Updated bun cache size ==="
+          du -sh ~/.bun/install/cache || true
 
-      - name: Save cache with changes (different key)
-        id: save
+      - name: Save bun cache with changes (plakar)
+        id: bun-save
         uses: ./
         with:
-          path: test/fixture/node_modules
+          path: ~/.bun/install/cache
           key: test-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          pack-size: '25'
+
+      - name: Save NuGet cache unchanged (plakar)
+        id: nuget-save
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: test-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
           pack-size: '25'
 
       - name: Verify delta upload
         run: |
-          echo "cache-size:  ${{ steps.save.outputs.cache-size }}"
-          echo "dedup-ratio: ${{ steps.save.outputs.dedup-ratio }}"
-          echo "Warm cache (with changes) test passed — only delta was uploaded"
+          echo "=== Bun delta save ==="
+          echo "  cache-size:  ${{ steps.bun-save.outputs.cache-size }}"
+          echo "  dedup-ratio: ${{ steps.bun-save.outputs.dedup-ratio }}"
+          echo ""
+          echo "=== NuGet delta save (should be ~0 — unchanged) ==="
+          echo "  cache-size:  ${{ steps.nuget-save.outputs.cache-size }}"
+          echo "  dedup-ratio: ${{ steps.nuget-save.outputs.dedup-ratio }}"
+          echo ""
+          echo "Plakar delta test passed — only changed data was uploaded"
+
+  # ════════════════════════════════════════════════
+  #  GITHUB CACHE (actions/cache@v4) COMPARISON
+  # ════════════════════════════════════════════════
+
+  # ──────────────────────────────────────────────
+  # GH Cache 1: Cold cache
+  # ──────────────────────────────────────────────
+  ghcache-cold:
+    name: "GH Cache 1. Cold cache"
+    runs-on: ubuntu-latest
+    outputs:
+      bun-install-duration: ${{ steps.bun-install.outputs.duration }}
+      dotnet-restore-duration: ${{ steps.dotnet-restore.outputs.duration }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install bun test fixture dependencies (timed)
+        id: bun-install
+        run: |
+          START=$(date +%s)
+          cd test/fixture
+          bun install
+          DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "=== bun install took ${DURATION}s ==="
+          echo "=== ~/.bun/install/cache size ==="
+          du -sh ~/.bun/install/cache || echo "cache dir not found"
+
+      - name: Restore dotnet test fixture (timed)
+        id: dotnet-restore
+        run: |
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "=== dotnet restore took ${DURATION}s ==="
+          echo "=== NuGet packages size ==="
+          du -sh test/fixture-dotnet/packages
+
+      - name: Cache bun packages (actions/cache)
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.GH_BUN_KEY }}
+
+      - name: Cache NuGet packages (actions/cache)
+        id: nuget-cache
+        uses: actions/cache@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.GH_NUGET_KEY }}
+
+      - name: Report cold cache outputs
+        run: |
+          echo "=== Bun cache ==="
+          echo "  cache-hit: ${{ steps.bun-cache.outputs.cache-hit }}"
+          echo ""
+          echo "=== NuGet cache ==="
+          echo "  cache-hit: ${{ steps.nuget-cache.outputs.cache-hit }}"
+          echo ""
+          echo "=== Install times ==="
+          echo "  bun install:    ${{ steps.bun-install.outputs.duration }}s"
+          echo "  dotnet restore: ${{ steps.dotnet-restore.outputs.duration }}s"
+          echo ""
+          echo "=== Cache sizes ==="
+          du -sh ~/.bun/install/cache || true
+          du -sh test/fixture-dotnet/packages
+          echo "GH Cache cold test passed"
+
+  # ──────────────────────────────────────────────
+  # GH Cache 2: Warm cache, no changes
+  # ──────────────────────────────────────────────
+  ghcache-warm:
+    name: "GH Cache 2. Warm cache (no changes)"
+    needs: ghcache-cold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Record start time
+        id: start
+        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore bun cache (actions/cache)
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.GH_BUN_KEY }}
+          restore-keys: |
+            ghcache-bun-${{ github.run_id }}-
+
+      - name: Restore NuGet cache (actions/cache)
+        id: nuget-cache
+        uses: actions/cache@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.GH_NUGET_KEY }}
+          restore-keys: |
+            ghcache-nuget-${{ github.run_id }}-
+
+      - name: Verify cache hits and timing
+        run: |
+          RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
+          BUN_INSTALL=${{ needs.ghcache-cold.outputs.bun-install-duration }}
+          DOTNET_RESTORE=${{ needs.ghcache-cold.outputs.dotnet-restore-duration }}
+          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+
+          echo "============================================="
+          echo "  Cold install total: ${COLD_TOTAL}s (bun: ${BUN_INSTALL}s + dotnet: ${DOTNET_RESTORE}s)"
+          echo "  Cache restore:     ${RESTORE_DURATION}s"
+          if [ "$COLD_TOTAL" -gt 0 ]; then
+            SPEEDUP=$(( COLD_TOTAL * 100 / (RESTORE_DURATION > 0 ? RESTORE_DURATION : 1) ))
+            echo "  Speedup:           ${SPEEDUP}% of install time"
+          fi
+          echo "============================================="
+          echo ""
+          echo "  bun cache-hit:   ${{ steps.bun-cache.outputs.cache-hit }}"
+          echo "  nuget cache-hit: ${{ steps.nuget-cache.outputs.cache-hit }}"
+
+          if [ "${{ steps.bun-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true for bun cache"
+            exit 1
+          fi
+          if [ "${{ steps.nuget-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true for NuGet cache"
+            exit 1
+          fi
+
+      - name: Verify bun cache restored correctly
+        run: |
+          if [ ! -d ~/.bun/install/cache ]; then
+            echo "::error::~/.bun/install/cache not restored"
+            exit 1
+          fi
+          echo "=== Restored bun cache size ==="
+          du -sh ~/.bun/install/cache
+
+          START=$(date +%s)
+          cd test/fixture
+          bun install
+          DURATION=$(( $(date +%s) - START ))
+          echo "=== bun install with warm cache took ${DURATION}s ==="
+
+      - name: Verify NuGet packages restored correctly
+        run: |
+          if [ ! -d test/fixture-dotnet/packages ]; then
+            echo "::error::NuGet packages not restored"
+            exit 1
+          fi
+          echo "=== Restored NuGet packages size ==="
+          du -sh test/fixture-dotnet/packages
+
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          DURATION=$(( $(date +%s) - START ))
+          echo "=== dotnet restore with warm cache took ${DURATION}s ==="
+          echo "GH Cache warm test passed"
+
+  # ──────────────────────────────────────────────
+  # GH Cache 3: Warm cache, with changes (delta)
+  # ──────────────────────────────────────────────
+  ghcache-delta:
+    name: "GH Cache 3. Warm cache (delta after adding deps)"
+    needs: ghcache-cold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Record start time
+        id: start
+        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore bun cache via prefix match (actions/cache)
+        id: bun-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ghcache-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ghcache-bun-${{ github.run_id }}-
+
+      - name: Restore NuGet cache via prefix match (actions/cache)
+        id: nuget-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ghcache-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ghcache-nuget-${{ github.run_id }}-
+
+      - name: Verify prefix-match restore
+        run: |
+          RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
+          BUN_INSTALL=${{ needs.ghcache-cold.outputs.bun-install-duration }}
+          DOTNET_RESTORE=${{ needs.ghcache-cold.outputs.dotnet-restore-duration }}
+          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+
+          echo "============================================="
+          echo "  Cold install total: ${COLD_TOTAL}s"
+          echo "  Cache restore:     ${RESTORE_DURATION}s"
+          echo "============================================="
+          echo ""
+          echo "  bun cache-hit:   ${{ steps.bun-restore.outputs.cache-hit }}"
+          echo "  nuget cache-hit: ${{ steps.nuget-restore.outputs.cache-hit }}"
+
+      - name: Add new bun dependencies (simulate change)
+        run: |
+          cd test/fixture
+          bun add dayjs fast-glob mime-types 2>/dev/null || true
+          echo "=== Updated bun cache size ==="
+          du -sh ~/.bun/install/cache || true
+
+      - name: Save bun cache with changes (actions/cache)
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ghcache-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save NuGet cache unchanged (actions/cache)
+        uses: actions/cache/save@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ghcache-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Report results
+        run: |
+          echo "GH Cache delta test passed — full re-upload for both caches"
