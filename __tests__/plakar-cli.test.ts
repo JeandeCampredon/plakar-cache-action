@@ -25,13 +25,13 @@ describe('PlakarCLI', () => {
   })
 
   describe('create', () => {
-    it('runs plakar on <path> create', async () => {
+    it('runs plakar at <path> create', async () => {
       mockExec.mockResolvedValue(0)
 
       await cli.create()
 
       expect(mockExec).toHaveBeenCalledWith('plakar', [
-        'on',
+        'at',
         '/tmp/test-repo',
         'create',
       ])
@@ -49,7 +49,7 @@ describe('PlakarCLI', () => {
       const snapshotId = await cli.backup(['/cache/dir1', '/cache/dir2'])
 
       expect(mockGetExecOutput).toHaveBeenCalledWith('plakar', [
-        'on',
+        'at',
         '/tmp/test-repo',
         'backup',
         '/cache/dir1',
@@ -92,7 +92,7 @@ describe('PlakarCLI', () => {
       await cli.restore('abc123', '/target')
 
       expect(mockGetExecOutput).toHaveBeenCalledWith('plakar', [
-        'on',
+        'at',
         '/tmp/test-repo',
         'restore',
         '-to',

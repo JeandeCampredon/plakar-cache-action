@@ -169,7 +169,7 @@ describe('GitHubCacheStorage', () => {
       await storage.saveIndex(entry)
 
       expect(mockSaveCache).toHaveBeenCalledWith(
-        [expect.stringContaining('test-key')],
+        [expect.stringContaining('index.json')],
         'plakar/index/test-key'
       )
     })
