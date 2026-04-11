@@ -120,6 +120,10 @@ jobs:
     name: "Plakar 2. Warm cache (no changes)"
     needs: plakar-cold
     runs-on: ubuntu-latest
+    outputs:
+      restore-duration: ${{ steps.timing.outputs.restore_duration }}
+      bun-install-duration: ${{ steps.bun-verify.outputs.duration }}
+      dotnet-restore-duration: ${{ steps.dotnet-verify.outputs.duration }}
     steps:
       - uses: actions/checkout@v4
 
@@ -155,22 +159,15 @@ jobs:
             test-nuget-${{ github.run_id }}-
           pack-size: '25'
 
-      - name: Verify cache hits and timing
+      - name: Measure restore duration
+        id: timing
         run: |
           RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
-          BUN_INSTALL=${{ needs.plakar-cold.outputs.bun-install-duration }}
-          DOTNET_RESTORE=${{ needs.plakar-cold.outputs.dotnet-restore-duration }}
-          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+          echo "restore_duration=$RESTORE_DURATION" >> "$GITHUB_OUTPUT"
+          echo "Cache restore took ${RESTORE_DURATION}s"
 
-          echo "============================================="
-          echo "  Cold install total: ${COLD_TOTAL}s (bun: ${BUN_INSTALL}s + dotnet: ${DOTNET_RESTORE}s)"
-          echo "  Cache restore:     ${RESTORE_DURATION}s"
-          if [ "$COLD_TOTAL" -gt 0 ]; then
-            SPEEDUP=$(( COLD_TOTAL * 100 / (RESTORE_DURATION > 0 ? RESTORE_DURATION : 1) ))
-            echo "  Speedup:           ${SPEEDUP}% of install time"
-          fi
-          echo "============================================="
-          echo ""
+      - name: Verify cache hits
+        run: |
           echo "=== Bun cache ==="
           echo "  cache-hit:        ${{ steps.bun-cache.outputs.cache-hit }}"
           echo "  cache-restored:   ${{ steps.bun-cache.outputs.cache-restored }}"
@@ -191,6 +188,7 @@ jobs:
           fi
 
       - name: Verify bun cache restored correctly
+        id: bun-verify
         run: |
           if [ ! -d ~/.bun/install/cache ]; then
             echo "::error::~/.bun/install/cache not restored"
@@ -199,14 +197,15 @@ jobs:
           echo "=== Restored bun cache size ==="
           du -sh ~/.bun/install/cache
 
-          # Verify bun install is fast with warm cache (no downloads needed)
           START=$(date +%s)
           cd test/fixture
           bun install
           DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
           echo "=== bun install with warm cache took ${DURATION}s ==="
 
       - name: Verify NuGet packages restored correctly
+        id: dotnet-verify
         run: |
           if [ ! -d test/fixture-dotnet/packages ]; then
             echo "::error::NuGet packages not restored"
@@ -215,10 +214,10 @@ jobs:
           echo "=== Restored NuGet packages size ==="
           du -sh test/fixture-dotnet/packages
 
-          # Verify dotnet restore is fast with warm cache (no downloads needed)
           START=$(date +%s)
           dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
           DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
           echo "=== dotnet restore with warm cache took ${DURATION}s ==="
 
           echo "Warm cache (no changes) test passed"
@@ -230,6 +229,12 @@ jobs:
     name: "Plakar 3. Warm cache (delta after adding deps)"
     needs: plakar-cold
     runs-on: ubuntu-latest
+    outputs:
+      restore-duration: ${{ steps.timing.outputs.restore_duration }}
+      bun-save-size: ${{ steps.bun-save.outputs.cache-size }}
+      nuget-save-size: ${{ steps.nuget-save.outputs.cache-size }}
+      bun-dedup-ratio: ${{ steps.bun-save.outputs.dedup-ratio }}
+      nuget-dedup-ratio: ${{ steps.nuget-save.outputs.dedup-ratio }}
     steps:
       - uses: actions/checkout@v4
 
@@ -267,18 +272,15 @@ jobs:
           pack-size: '25'
           save: 'false'
 
-      - name: Verify prefix-match restore
+      - name: Measure restore duration
+        id: timing
         run: |
           RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
-          BUN_INSTALL=${{ needs.plakar-cold.outputs.bun-install-duration }}
-          DOTNET_RESTORE=${{ needs.plakar-cold.outputs.dotnet-restore-duration }}
-          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+          echo "restore_duration=$RESTORE_DURATION" >> "$GITHUB_OUTPUT"
+          echo "Cache restore took ${RESTORE_DURATION}s"
 
-          echo "============================================="
-          echo "  Cold install total: ${COLD_TOTAL}s"
-          echo "  Cache restore:     ${RESTORE_DURATION}s"
-          echo "============================================="
-          echo ""
+      - name: Verify prefix-match restore
+        run: |
           echo "  bun cache-restored:   ${{ steps.bun-restore.outputs.cache-restored }}"
           echo "  nuget cache-restored: ${{ steps.nuget-restore.outputs.cache-restored }}"
 
@@ -411,6 +413,10 @@ jobs:
     name: "GH Cache 2. Warm cache (no changes)"
     needs: ghcache-cold
     runs-on: ubuntu-latest
+    outputs:
+      restore-duration: ${{ steps.timing.outputs.restore_duration }}
+      bun-install-duration: ${{ steps.bun-verify.outputs.duration }}
+      dotnet-restore-duration: ${{ steps.dotnet-verify.outputs.duration }}
     steps:
       - uses: actions/checkout@v4
 
@@ -444,22 +450,15 @@ jobs:
           restore-keys: |
             ghcache-nuget-${{ github.run_id }}-
 
-      - name: Verify cache hits and timing
+      - name: Measure restore duration
+        id: timing
         run: |
           RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
-          BUN_INSTALL=${{ needs.ghcache-cold.outputs.bun-install-duration }}
-          DOTNET_RESTORE=${{ needs.ghcache-cold.outputs.dotnet-restore-duration }}
-          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+          echo "restore_duration=$RESTORE_DURATION" >> "$GITHUB_OUTPUT"
+          echo "Cache restore took ${RESTORE_DURATION}s"
 
-          echo "============================================="
-          echo "  Cold install total: ${COLD_TOTAL}s (bun: ${BUN_INSTALL}s + dotnet: ${DOTNET_RESTORE}s)"
-          echo "  Cache restore:     ${RESTORE_DURATION}s"
-          if [ "$COLD_TOTAL" -gt 0 ]; then
-            SPEEDUP=$(( COLD_TOTAL * 100 / (RESTORE_DURATION > 0 ? RESTORE_DURATION : 1) ))
-            echo "  Speedup:           ${SPEEDUP}% of install time"
-          fi
-          echo "============================================="
-          echo ""
+      - name: Verify cache hits
+        run: |
           echo "  bun cache-hit:   ${{ steps.bun-cache.outputs.cache-hit }}"
           echo "  nuget cache-hit: ${{ steps.nuget-cache.outputs.cache-hit }}"
 
@@ -473,6 +472,7 @@ jobs:
           fi
 
       - name: Verify bun cache restored correctly
+        id: bun-verify
         run: |
           if [ ! -d ~/.bun/install/cache ]; then
             echo "::error::~/.bun/install/cache not restored"
@@ -485,9 +485,11 @@ jobs:
           cd test/fixture
           bun install
           DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
           echo "=== bun install with warm cache took ${DURATION}s ==="
 
       - name: Verify NuGet packages restored correctly
+        id: dotnet-verify
         run: |
           if [ ! -d test/fixture-dotnet/packages ]; then
             echo "::error::NuGet packages not restored"
@@ -499,6 +501,7 @@ jobs:
           START=$(date +%s)
           dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
           DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
           echo "=== dotnet restore with warm cache took ${DURATION}s ==="
           echo "GH Cache warm test passed"
 
@@ -509,6 +512,8 @@ jobs:
     name: "GH Cache 3. Warm cache (delta after adding deps)"
     needs: ghcache-cold
     runs-on: ubuntu-latest
+    outputs:
+      restore-duration: ${{ steps.timing.outputs.restore_duration }}
     steps:
       - uses: actions/checkout@v4
 
@@ -542,18 +547,15 @@ jobs:
           restore-keys: |
             ghcache-nuget-${{ github.run_id }}-
 
-      - name: Verify prefix-match restore
+      - name: Measure restore duration
+        id: timing
         run: |
           RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
-          BUN_INSTALL=${{ needs.ghcache-cold.outputs.bun-install-duration }}
-          DOTNET_RESTORE=${{ needs.ghcache-cold.outputs.dotnet-restore-duration }}
-          COLD_TOTAL=$(( BUN_INSTALL + DOTNET_RESTORE ))
+          echo "restore_duration=$RESTORE_DURATION" >> "$GITHUB_OUTPUT"
+          echo "Cache restore took ${RESTORE_DURATION}s"
 
-          echo "============================================="
-          echo "  Cold install total: ${COLD_TOTAL}s"
-          echo "  Cache restore:     ${RESTORE_DURATION}s"
-          echo "============================================="
-          echo ""
+      - name: Verify prefix-match restore
+        run: |
           echo "  bun cache-hit:   ${{ steps.bun-restore.outputs.cache-hit }}"
           echo "  nuget cache-hit: ${{ steps.nuget-restore.outputs.cache-hit }}"
 
@@ -579,3 +581,97 @@ jobs:
       - name: Report results
         run: |
           echo "GH Cache delta test passed — full re-upload for both caches"
+
+  # ════════════════════════════════════════════════
+  #  SUMMARY — comparison table
+  # ════════════════════════════════════════════════
+  summary:
+    name: "Summary — Plakar vs actions/cache"
+    if: always()
+    needs:
+      - plakar-cold
+      - plakar-warm
+      - plakar-delta
+      - ghcache-cold
+      - ghcache-warm
+      - ghcache-delta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print comparison table
+        run: |
+          echo ""
+          echo "╔══════════════════════════════════════════════════════════════════════════╗"
+          echo "║                   Plakar Cache vs actions/cache — Results               ║"
+          echo "╚══════════════════════════════════════════════════════════════════════════╝"
+          echo ""
+
+          # Cold install baselines
+          P_BUN_INSTALL=${{ needs.plakar-cold.outputs.bun-install-duration }}
+          P_DOTNET_RESTORE=${{ needs.plakar-cold.outputs.dotnet-restore-duration }}
+          GH_BUN_INSTALL=${{ needs.ghcache-cold.outputs.bun-install-duration }}
+          GH_DOTNET_RESTORE=${{ needs.ghcache-cold.outputs.dotnet-restore-duration }}
+
+          # Warm restore
+          P_WARM_RESTORE=${{ needs.plakar-warm.outputs.restore-duration }}
+          GH_WARM_RESTORE=${{ needs.ghcache-warm.outputs.restore-duration }}
+
+          # Warm install with cache
+          P_WARM_BUN=${{ needs.plakar-warm.outputs.bun-install-duration }}
+          P_WARM_DOTNET=${{ needs.plakar-warm.outputs.dotnet-restore-duration }}
+          GH_WARM_BUN=${{ needs.ghcache-warm.outputs.bun-install-duration }}
+          GH_WARM_DOTNET=${{ needs.ghcache-warm.outputs.dotnet-restore-duration }}
+
+          # Delta restore
+          P_DELTA_RESTORE=${{ needs.plakar-delta.outputs.restore-duration }}
+          GH_DELTA_RESTORE=${{ needs.ghcache-delta.outputs.restore-duration }}
+
+          # Plakar delta save info
+          P_BUN_SAVE_SIZE="${{ needs.plakar-delta.outputs.bun-save-size }}"
+          P_NUGET_SAVE_SIZE="${{ needs.plakar-delta.outputs.nuget-save-size }}"
+          P_BUN_DEDUP="${{ needs.plakar-delta.outputs.bun-dedup-ratio }}"
+          P_NUGET_DEDUP="${{ needs.plakar-delta.outputs.nuget-dedup-ratio }}"
+
+          echo "┌─────────────────────────────────────────────────────────────────────────┐"
+          echo "│ 1. COLD CACHE (first run — no cache)                                   │"
+          echo "├──────────────────────────┬──────────────────┬──────────────────┤"
+          echo "│ Metric                   │ Plakar           │ actions/cache    │"
+          echo "├──────────────────────────┼──────────────────┼──────────────────┤"
+          printf "│ %-24s │ %14ss │ %14ss │\n" "bun install" "${P_BUN_INSTALL:-?}" "${GH_BUN_INSTALL:-?}"
+          printf "│ %-24s │ %14ss │ %14ss │\n" "dotnet restore" "${P_DOTNET_RESTORE:-?}" "${GH_DOTNET_RESTORE:-?}"
+          echo "└──────────────────────────┴──────────────────┴──────────────────┘"
+          echo ""
+
+          echo "┌─────────────────────────────────────────────────────────────────────────┐"
+          echo "│ 2. WARM CACHE (no changes — exact key match)                            │"
+          echo "├──────────────────────────┬──────────────────┬──────────────────┤"
+          echo "│ Metric                   │ Plakar           │ actions/cache    │"
+          echo "├──────────────────────────┼──────────────────┼──────────────────┤"
+          printf "│ %-24s │ %14ss │ %14ss │\n" "cache restore" "${P_WARM_RESTORE:-?}" "${GH_WARM_RESTORE:-?}"
+          printf "│ %-24s │ %14ss │ %14ss │\n" "bun install (cached)" "${P_WARM_BUN:-?}" "${GH_WARM_BUN:-?}"
+          printf "│ %-24s │ %14ss │ %14ss │\n" "dotnet restore (cached)" "${P_WARM_DOTNET:-?}" "${GH_WARM_DOTNET:-?}"
+          echo "└──────────────────────────┴──────────────────┴──────────────────┘"
+          echo ""
+
+          echo "┌─────────────────────────────────────────────────────────────────────────┐"
+          echo "│ 3. DELTA (prefix restore + save after adding bun deps)                  │"
+          echo "├──────────────────────────┬──────────────────┬──────────────────┤"
+          echo "│ Metric                   │ Plakar           │ actions/cache    │"
+          echo "├──────────────────────────┼──────────────────┼──────────────────┤"
+          printf "│ %-24s │ %14ss │ %14ss │\n" "cache restore" "${P_DELTA_RESTORE:-?}" "${GH_DELTA_RESTORE:-?}"
+          echo "└──────────────────────────┴──────────────────┴──────────────────┘"
+          echo ""
+
+          if [ -n "$P_BUN_SAVE_SIZE" ] || [ -n "$P_BUN_DEDUP" ]; then
+            echo "┌─────────────────────────────────────────────────────────────────────────┐"
+            echo "│ Plakar delta save details                                               │"
+            echo "├──────────────────────────┬──────────────────────────────────────┤"
+            printf "│ %-24s │ %-36s │\n" "bun save size" "${P_BUN_SAVE_SIZE:-n/a} bytes"
+            printf "│ %-24s │ %-36s │\n" "bun dedup ratio" "${P_BUN_DEDUP:-n/a}"
+            printf "│ %-24s │ %-36s │\n" "nuget save size" "${P_NUGET_SAVE_SIZE:-n/a} bytes"
+            printf "│ %-24s │ %-36s │\n" "nuget dedup ratio" "${P_NUGET_DEDUP:-n/a}"
+            echo "└──────────────────────────┴──────────────────────────────────────┘"
+          fi
+
+          echo ""
+          echo "Note: actions/cache save happens in post-step (not timed here)."
+          echo "      Plakar advantage shows in warm/delta — skip or delta-only upload."
