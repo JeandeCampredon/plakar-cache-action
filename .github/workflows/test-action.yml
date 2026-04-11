@@ -21,6 +21,8 @@ jobs:
   cold-cache:
     name: "1. Cold cache (bun install from scratch)"
     runs-on: ubuntu-latest
+    outputs:
+      install-duration: ${{ steps.install.outputs.duration }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,12 +30,17 @@ jobs:
         with:
           bun-version: '1.3.11'
 
-      - name: Install test fixture dependencies
+      - name: Install test fixture dependencies (timed)
+        id: install
         run: |
+          START=$(date +%s)
           cd test/fixture
           bun install
-          echo "=== node_modules size ==="
-          du -sh node_modules
+          DURATION=$(( $(date +%s) - START ))
+          echo "duration=$DURATION" >> "$GITHUB_OUTPUT"
+          echo "=== bun install took ${DURATION}s ==="
+          SIZE=$(du -sh node_modules | cut -f1)
+          echo "=== node_modules size: $SIZE ==="
 
       - name: Cache node_modules with plakar (cold)
         id: cache
@@ -49,6 +56,7 @@ jobs:
           echo "cache-restored: ${{ steps.cache.outputs.cache-restored }}"
           echo "cache-size:     ${{ steps.cache.outputs.cache-size }}"
           echo "dedup-ratio:    ${{ steps.cache.outputs.dedup-ratio }}"
+          echo "install-time:   ${{ steps.install.outputs.duration }}s"
 
           if [ "${{ steps.cache.outputs.cache-hit }}" = "true" ]; then
             echo "::error::Expected cache-hit=false on cold cache"
@@ -57,14 +65,18 @@ jobs:
           echo "Cold cache test passed"
 
   # ──────────────────────────────────────────────
-  # Job 2: Warm cache, no changes — should skip save
+  # Job 2: Warm cache, no changes — must be faster
   # ──────────────────────────────────────────────
   warm-no-changes:
-    name: "2. Warm cache (no changes, should be instant)"
+    name: "2. Warm cache (no changes, must be faster than install)"
     needs: cold-cache
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Record start time
+        id: start
+        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Restore cache (exact key match)
         id: cache
@@ -74,11 +86,22 @@ jobs:
           key: ${{ env.CACHE_KEY }}
           restore-keys: |
             test-bun-${{ github.run_id }}-
-            test-bun-
           pack-size: '25'
 
-      - name: Verify warm cache hit
+      - name: Verify cache hit and compare timing
         run: |
+          RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
+          COLD_INSTALL=${{ needs.cold-cache.outputs.install-duration }}
+
+          echo "============================================="
+          echo "  Cold install:   ${COLD_INSTALL}s"
+          echo "  Cache restore:  ${RESTORE_DURATION}s"
+          if [ "$COLD_INSTALL" -gt 0 ]; then
+            SPEEDUP=$(( COLD_INSTALL * 100 / (RESTORE_DURATION > 0 ? RESTORE_DURATION : 1) ))
+            echo "  Speedup:        ${SPEEDUP}% of install time"
+          fi
+          echo "============================================="
+
           echo "cache-hit:        ${{ steps.cache.outputs.cache-hit }}"
           echo "cache-restored:   ${{ steps.cache.outputs.cache-restored }}"
           echo "cache-matched-key: ${{ steps.cache.outputs.cache-matched-key }}"
@@ -88,6 +111,13 @@ jobs:
             exit 1
           fi
 
+          if [ "$RESTORE_DURATION" -ge "$COLD_INSTALL" ]; then
+            echo "::error::Cache restore (${RESTORE_DURATION}s) was NOT faster than cold install (${COLD_INSTALL}s)"
+            exit 1
+          fi
+
+          echo "Cache restore was faster than cold install"
+
       - name: Verify node_modules restored correctly
         run: |
           if [ ! -d test/fixture/node_modules ]; then
@@ -95,9 +125,9 @@ jobs:
             exit 1
           fi
 
-          # Spot-check a few known packages exist
-          for pkg in express lodash react next; do
-            if [ ! -d "test/fixture/node_modules/$pkg" ]; then
+          # Spot-check packages from different categories
+          for pkg in express next react @aws-sdk/client-s3 @mui/material webpack jest cypress three firebase mongoose; do
+            if [ ! -d "test/fixture/node_modules/$pkg" ] && [ ! -d "test/fixture/node_modules/@${pkg#@}" ]; then
               echo "::error::Package $pkg missing from restored node_modules"
               exit 1
             fi
@@ -108,10 +138,10 @@ jobs:
           echo "Warm cache (no changes) test passed"
 
   # ──────────────────────────────────────────────
-  # Job 3: Warm cache, WITH changes — only delta uploaded
+  # Job 3: Warm cache, WITH changes — delta only
   # ──────────────────────────────────────────────
   warm-with-changes:
-    name: "3. Warm cache (add deps, should upload delta only)"
+    name: "3. Warm cache (add deps, must be faster than install)"
     needs: cold-cache
     runs-on: ubuntu-latest
     steps:
@@ -121,6 +151,10 @@ jobs:
         with:
           bun-version: '1.3.11'
 
+      - name: Record start time
+        id: start
+        run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Restore cache via prefix match
         id: restore
         uses: ./
@@ -129,18 +163,30 @@ jobs:
           key: test-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             test-bun-${{ github.run_id }}-
-            test-bun-
           pack-size: '25'
           save: 'false'
 
-      - name: Verify prefix match restore
+      - name: Verify prefix match and compare timing
         run: |
+          RESTORE_DURATION=$(( $(date +%s) - ${{ steps.start.outputs.ts }} ))
+          COLD_INSTALL=${{ needs.cold-cache.outputs.install-duration }}
+
+          echo "============================================="
+          echo "  Cold install:   ${COLD_INSTALL}s"
+          echo "  Cache restore:  ${RESTORE_DURATION}s"
+          echo "============================================="
+
           echo "cache-hit:        ${{ steps.restore.outputs.cache-hit }}"
           echo "cache-restored:   ${{ steps.restore.outputs.cache-restored }}"
           echo "cache-matched-key: ${{ steps.restore.outputs.cache-matched-key }}"
 
           if [ "${{ steps.restore.outputs.cache-restored }}" != "true" ]; then
             echo "::error::Expected cache-restored=true via prefix match"
+            exit 1
+          fi
+
+          if [ "$RESTORE_DURATION" -ge "$COLD_INSTALL" ]; then
+            echo "::error::Cache restore (${RESTORE_DURATION}s) was NOT faster than cold install (${COLD_INSTALL}s)"
             exit 1
           fi
 
