@@ -35,6 +35,8 @@ jobs:
       dotnet-install: ${{ steps.dotnet-restore.outputs.duration }}
       bun-upload: ${{ steps.bun-ul-time.outputs.duration }}
       dotnet-upload: ${{ steps.dotnet-ul-time.outputs.duration }}
+      bun-size: ${{ steps.bun-install.outputs.size }}
+      dotnet-size: ${{ steps.dotnet-restore.outputs.size }}
     steps:
       - uses: actions/checkout@v4
 
@@ -82,7 +84,9 @@ jobs:
           START=$(date +%s)
           cd test/fixture && bun install
           echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
-          du -sh ~/.bun/install/cache || true
+          SIZE=$(du -sh ~/.bun/install/cache | cut -f1)
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "=== bun cache size: $SIZE ==="
 
       - name: Restore dotnet fixture (timed)
         id: dotnet-restore
@@ -90,7 +94,9 @@ jobs:
           START=$(date +%s)
           dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
           echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
-          du -sh test/fixture-dotnet/packages
+          SIZE=$(du -sh test/fixture-dotnet/packages | cut -f1)
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "=== NuGet packages size: $SIZE ==="
 
       # --- Upload cache ---
       - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
@@ -585,69 +591,75 @@ jobs:
       - name: Print comparison tables
         run: |
           echo ""
-          echo "╔══════════════════════════════════════════════════════════════════════════════════╗"
-          echo "║                      Plakar Cache vs actions/cache — Results                    ║"
-          echo "╚══════════════════════════════════════════════════════════════════════════════════╝"
+          echo "╔════════════════════════════════════════════════════════════════════════════════════════════╗"
+          echo "║                         Plakar Cache vs actions/cache — Results                           ║"
+          echo "╚════════════════════════════════════════════════════════════════════════════════════════════╝"
 
-          # Helper: sum two values, handle empty/missing
-          sum() { echo $(( ${1:-0} + ${2:-0} )); }
-
-          # ── Cold ──
-          P_DL=$(sum "${{ needs.plakar-cold.outputs.bun-download }}" "${{ needs.plakar-cold.outputs.dotnet-download }}")
-          P_IN=$(sum "${{ needs.plakar-cold.outputs.bun-install }}" "${{ needs.plakar-cold.outputs.dotnet-install }}")
-          P_UL=$(sum "${{ needs.plakar-cold.outputs.bun-upload }}" "${{ needs.plakar-cold.outputs.dotnet-upload }}")
-          GH_DL=$(sum "${{ needs.ghcache-cold.outputs.bun-download }}" "${{ needs.ghcache-cold.outputs.dotnet-download }}")
-          GH_IN=$(sum "${{ needs.ghcache-cold.outputs.bun-install }}" "${{ needs.ghcache-cold.outputs.dotnet-install }}")
-          GH_UL=$(sum "${{ needs.ghcache-cold.outputs.bun-upload }}" "${{ needs.ghcache-cold.outputs.dotnet-upload }}")
-
+          # Cache sizes
+          BUN_SIZE="${{ needs.plakar-cold.outputs.bun-size }}"
+          DOTNET_SIZE="${{ needs.plakar-cold.outputs.dotnet-size }}"
           echo ""
-          echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-          echo "│  1. COLD CACHE (first run — no cache)                                            │"
-          echo "├───────────────────────────────┬────────────────────┬────────────────────┤"
-          printf "│ %-29s │ %-18s │ %-18s │\n" "" "Plakar" "actions/cache"
-          echo "├───────────────────────────────┼────────────────────┼────────────────────┤"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "download cache (bun+dotnet)" "$P_DL" "$GH_DL"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "install (bun+dotnet)" "$P_IN" "$GH_IN"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "upload cache (bun+dotnet)" "$P_UL" "$GH_UL"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "TOTAL" "$(sum $P_DL $(sum $P_IN $P_UL))" "$(sum $GH_DL $(sum $GH_IN $GH_UL))"
-          echo "└───────────────────────────────┴────────────────────┴────────────────────┘"
+          echo "  Bun cache size:   ${BUN_SIZE:-?}"
+          echo "  NuGet cache size: ${DOTNET_SIZE:-?}"
 
-          # ── Warm unchanged ──
-          P_DL=$(sum "${{ needs.plakar-warm.outputs.bun-download }}" "${{ needs.plakar-warm.outputs.dotnet-download }}")
-          P_IN=$(sum "${{ needs.plakar-warm.outputs.bun-install }}" "${{ needs.plakar-warm.outputs.dotnet-install }}")
-          P_UL=$(sum "${{ needs.plakar-warm.outputs.bun-upload }}" "${{ needs.plakar-warm.outputs.dotnet-upload }}")
-          GH_DL=$(sum "${{ needs.ghcache-warm.outputs.bun-download }}" "${{ needs.ghcache-warm.outputs.dotnet-download }}")
-          GH_IN=$(sum "${{ needs.ghcache-warm.outputs.bun-install }}" "${{ needs.ghcache-warm.outputs.dotnet-install }}")
-          GH_UL=$(sum "${{ needs.ghcache-warm.outputs.bun-upload }}" "${{ needs.ghcache-warm.outputs.dotnet-upload }}")
+          # Helper: format as "32s (12+20)"
+          fmt() {
+            local bun=${1:-0} dotnet=${2:-0}
+            local total=$(( bun + dotnet ))
+            echo "${total}s (${bun}+${dotnet})"
+          }
 
-          echo ""
-          echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-          echo "│  2. WARM CACHE — UNCHANGED (exact key match)                                     │"
-          echo "├───────────────────────────────┬────────────────────┬────────────────────┤"
-          printf "│ %-29s │ %-18s │ %-18s │\n" "" "Plakar" "actions/cache"
-          echo "├───────────────────────────────┼────────────────────┼────────────────────┤"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "download cache (bun+dotnet)" "$P_DL" "$GH_DL"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "install (bun+dotnet)" "$P_IN" "$GH_IN"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "upload cache (bun+dotnet)" "$P_UL" "$GH_UL"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "TOTAL" "$(sum $P_DL $(sum $P_IN $P_UL))" "$(sum $GH_DL $(sum $GH_IN $GH_UL))"
-          echo "└───────────────────────────────┴────────────────────┴────────────────────┘"
+          # Helper: print a table
+          print_table() {
+            local title="$1"
+            local P_BUN_DL=${2:-0} P_DOT_DL=${3:-0} GH_BUN_DL=${4:-0} GH_DOT_DL=${5:-0}
+            local P_BUN_IN=${6:-0} P_DOT_IN=${7:-0} GH_BUN_IN=${8:-0} GH_DOT_IN=${9:-0}
+            local P_BUN_UL=${10:-0} P_DOT_UL=${11:-0} GH_BUN_UL=${12:-0} GH_DOT_UL=${13:-0}
 
-          # ── Warm changed ──
-          P_DL=$(sum "${{ needs.plakar-delta.outputs.bun-download }}" "${{ needs.plakar-delta.outputs.dotnet-download }}")
-          P_IN=$(sum "${{ needs.plakar-delta.outputs.bun-install }}" "${{ needs.plakar-delta.outputs.dotnet-install }}")
-          P_UL=$(sum "${{ needs.plakar-delta.outputs.bun-upload }}" "${{ needs.plakar-delta.outputs.dotnet-upload }}")
-          GH_DL=$(sum "${{ needs.ghcache-delta.outputs.bun-download }}" "${{ needs.ghcache-delta.outputs.dotnet-download }}")
-          GH_IN=$(sum "${{ needs.ghcache-delta.outputs.bun-install }}" "${{ needs.ghcache-delta.outputs.dotnet-install }}")
-          GH_UL=$(sum "${{ needs.ghcache-delta.outputs.bun-upload }}" "${{ needs.ghcache-delta.outputs.dotnet-upload }}")
+            local P_DL=$(fmt $P_BUN_DL $P_DOT_DL)
+            local P_IN=$(fmt $P_BUN_IN $P_DOT_IN)
+            local P_UL=$(fmt $P_BUN_UL $P_DOT_UL)
+            local GH_DL=$(fmt $GH_BUN_DL $GH_DOT_DL)
+            local GH_IN=$(fmt $GH_BUN_IN $GH_DOT_IN)
+            local GH_UL=$(fmt $GH_BUN_UL $GH_DOT_UL)
 
-          echo ""
-          echo "┌──────────────────────────────────────────────────────────────────────────────────┐"
-          echo "│  3. WARM CACHE — CHANGED (bun deps added, nuget unchanged)                       │"
-          echo "├───────────────────────────────┬────────────────────┬────────────────────┤"
-          printf "│ %-29s │ %-18s │ %-18s │\n" "" "Plakar" "actions/cache"
-          echo "├───────────────────────────────┼────────────────────┼────────────────────┤"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "download cache (bun+dotnet)" "$P_DL" "$GH_DL"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "install (bun+dotnet)" "$P_IN" "$GH_IN"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "upload cache (bun+dotnet)" "$P_UL" "$GH_UL"
-          printf "│ %-29s │ %15ss │ %15ss │\n" "TOTAL" "$(sum $P_DL $(sum $P_IN $P_UL))" "$(sum $GH_DL $(sum $GH_IN $GH_UL))"
-          echo "└───────────────────────────────┴────────────────────┴────────────────────┘"
+            local P_TOTAL=$(( P_BUN_DL + P_DOT_DL + P_BUN_IN + P_DOT_IN + P_BUN_UL + P_DOT_UL ))
+            local GH_TOTAL=$(( GH_BUN_DL + GH_DOT_DL + GH_BUN_IN + GH_DOT_IN + GH_BUN_UL + GH_DOT_UL ))
+
+            echo ""
+            echo "┌────────────────────────────────────────────────────────────────────────────────────────────┐"
+            printf "│  %-87s │\n" "$title"
+            echo "├───────────────────────────────┬──────────────────────────┬──────────────────────────┤"
+            printf "│ %-29s │ %-24s │ %-24s │\n" "" "Plakar" "actions/cache"
+            echo "├───────────────────────────────┼──────────────────────────┼──────────────────────────┤"
+            printf "│ %-29s │ %24s │ %24s │\n" "download cache (bun+dotnet)" "$P_DL" "$GH_DL"
+            printf "│ %-29s │ %24s │ %24s │\n" "install (bun+dotnet)" "$P_IN" "$GH_IN"
+            printf "│ %-29s │ %24s │ %24s │\n" "upload cache (bun+dotnet)" "$P_UL" "$GH_UL"
+            echo "├───────────────────────────────┼──────────────────────────┼──────────────────────────┤"
+            printf "│ %-29s │ %23ss │ %23ss │\n" "TOTAL" "$P_TOTAL" "$GH_TOTAL"
+            echo "└───────────────────────────────┴──────────────────────────┴──────────────────────────┘"
+          }
+
+          print_table "1. COLD CACHE (first run — no cache)" \
+            "${{ needs.plakar-cold.outputs.bun-download }}" "${{ needs.plakar-cold.outputs.dotnet-download }}" \
+            "${{ needs.ghcache-cold.outputs.bun-download }}" "${{ needs.ghcache-cold.outputs.dotnet-download }}" \
+            "${{ needs.plakar-cold.outputs.bun-install }}" "${{ needs.plakar-cold.outputs.dotnet-install }}" \
+            "${{ needs.ghcache-cold.outputs.bun-install }}" "${{ needs.ghcache-cold.outputs.dotnet-install }}" \
+            "${{ needs.plakar-cold.outputs.bun-upload }}" "${{ needs.plakar-cold.outputs.dotnet-upload }}" \
+            "${{ needs.ghcache-cold.outputs.bun-upload }}" "${{ needs.ghcache-cold.outputs.dotnet-upload }}"
+
+          print_table "2. WARM CACHE — UNCHANGED (exact key match)" \
+            "${{ needs.plakar-warm.outputs.bun-download }}" "${{ needs.plakar-warm.outputs.dotnet-download }}" \
+            "${{ needs.ghcache-warm.outputs.bun-download }}" "${{ needs.ghcache-warm.outputs.dotnet-download }}" \
+            "${{ needs.plakar-warm.outputs.bun-install }}" "${{ needs.plakar-warm.outputs.dotnet-install }}" \
+            "${{ needs.ghcache-warm.outputs.bun-install }}" "${{ needs.ghcache-warm.outputs.dotnet-install }}" \
+            "${{ needs.plakar-warm.outputs.bun-upload }}" "${{ needs.plakar-warm.outputs.dotnet-upload }}" \
+            "${{ needs.ghcache-warm.outputs.bun-upload }}" "${{ needs.ghcache-warm.outputs.dotnet-upload }}"
+
+          print_table "3. WARM CACHE — CHANGED (bun deps added, nuget unchanged)" \
+            "${{ needs.plakar-delta.outputs.bun-download }}" "${{ needs.plakar-delta.outputs.dotnet-download }}" \
+            "${{ needs.ghcache-delta.outputs.bun-download }}" "${{ needs.ghcache-delta.outputs.dotnet-download }}" \
+            "${{ needs.plakar-delta.outputs.bun-install }}" "${{ needs.plakar-delta.outputs.dotnet-install }}" \
+            "${{ needs.ghcache-delta.outputs.bun-install }}" "${{ needs.ghcache-delta.outputs.dotnet-install }}" \
+            "${{ needs.plakar-delta.outputs.bun-upload }}" "${{ needs.plakar-delta.outputs.dotnet-upload }}" \
+            "${{ needs.ghcache-delta.outputs.bun-upload }}" "${{ needs.ghcache-delta.outputs.dotnet-upload }}"
