@@ -6,8 +6,8 @@
   "license": "MIT",
   "scripts": {
     "build": "tsc",
-    "package:main": "ncc build lib/main.js -o dist/main --source-map --license licenses.txt",
-    "package:post": "ncc build lib/post.js -o dist/post --source-map --license licenses.txt",
+    "package:main": "ncc build lib/main.js -o dist/main --license licenses.txt",
+    "package:post": "ncc build lib/post.js -o dist/post --license licenses.txt",
     "package": "bun run package:main && bun run package:post",
     "all": "bun run build && bun run package",
     "test": "vitest run",
