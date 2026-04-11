@@ -49,16 +49,21 @@ export class PlakarRepository {
 
   async initialize(): Promise<void> {
     // Create all required directories
-    await io.mkdirP(this.repoDir)
     await io.mkdirP(TRANSFER_DIR)
     await io.mkdirP(INDEX_DIR)
 
-    // Check if repo is already initialized by looking for CONFIG or states dir
+    // Check if repo is already initialized by looking for CONFIG file
     const configFile = path.join(this.repoDir, 'CONFIG')
     if (fs.existsSync(configFile)) {
       core.info('Plakar repository already initialized')
       return
     }
+
+    // plakar create requires an empty directory — ensure it is clean
+    if (fs.existsSync(this.repoDir)) {
+      await fs.promises.rm(this.repoDir, { recursive: true, force: true })
+    }
+    await io.mkdirP(this.repoDir)
 
     await this.cli.create()
     core.info('Plakar repository initialized')
