@@ -42,6 +42,7 @@ export const TRANSFER_DIR = path.join(STAGING_DIR, 'transfer')
 export const INDEX_DIR = path.join(STAGING_DIR, 'index')
 export const REPO_DIR = path.join(STAGING_DIR, 'repo')
 
+export const CACHE_KEY_PREFIX = 'plakar-v1-'
 export const PACK_CACHE_PREFIX = 'plakar/pack/'
 export const INDEX_CACHE_PREFIX = 'plakar/index/'
 

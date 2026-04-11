@@ -1,24 +1,12 @@
+import * as cache from '@actions/cache'
 import * as core from '@actions/core'
 import * as io from '@actions/io'
 import * as path from 'path'
 import type { Config } from './config'
-import { Outputs, REPO_DIR, TRANSFER_DIR, INDEX_DIR } from './constants'
+import { Outputs, REPO_DIR, TRANSFER_DIR, INDEX_DIR, CACHE_KEY_PREFIX } from './constants'
 import { installPlakar } from './plakar/installer'
 import { PlakarRepository } from './plakar/repository'
-import { GitHubCacheStorage } from './storage/github'
-import type { StorageBackend, IndexEntry } from './storage/types'
 import * as state from './state'
-
-function createStorageBackend(config: Config): StorageBackend {
-  switch (config.storageBackend) {
-    case 'github':
-      return new GitHubCacheStorage()
-    case 'azure':
-      throw new Error('Azure storage backend is not yet implemented')
-    case 's3':
-      throw new Error('S3 storage backend is not yet implemented')
-  }
-}
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B'
@@ -31,48 +19,36 @@ export async function restore(config: Config): Promise<void> {
   // Step 1: Install plakar binary
   await installPlakar(config.plakarVersion)
 
-  // Step 2: Create working directories (but do NOT create a plakar repo yet)
+  // Step 2: Create working directories
   await io.mkdirP(REPO_DIR)
   await io.mkdirP(TRANSFER_DIR)
   await io.mkdirP(INDEX_DIR)
 
-  // Step 3: Create storage backend
-  const storage = createStorageBackend(config)
+  // Step 3: Build cache keys
+  const primaryCacheKey = `${CACHE_KEY_PREFIX}${config.key}`
+  const restoreCacheKeys = config.restoreKeys.map(k => `${CACHE_KEY_PREFIX}${k}`)
 
-  // Step 4: Try exact key match
-  core.info(`Looking for cache with key: ${config.key}`)
-  let index: IndexEntry | null = await storage.loadIndex(config.key)
-  let exactMatch = false
+  // Step 4: Try to restore the plakar repo from a single cache entry
+  core.info(`Looking for cache with key: ${primaryCacheKey}`)
+  const matchedKey = await cache.restoreCache(
+    [REPO_DIR],
+    primaryCacheKey,
+    restoreCacheKeys
+  )
 
-  if (index) {
-    exactMatch = true
-    core.info(`Exact cache hit for key: ${config.key}`)
-  }
+  const exactMatch = matchedKey === primaryCacheKey
 
-  // Step 5: If no exact match, try restore-keys
-  if (!index && config.restoreKeys.length > 0) {
-    for (const restoreKey of config.restoreKeys) {
-      core.info(`Trying restore key prefix: ${restoreKey}`)
-      index = await storage.loadIndexByPrefix(restoreKey)
-      if (index) {
-        core.info(`Cache restored from prefix match: ${index.key}`)
-        break
-      }
-    }
-  }
-
-  // Step 6: No cache found — cold cache
-  if (!index) {
+  // Step 5: No cache found — cold cache
+  if (!matchedKey) {
     core.info('No cache found — cold cache')
 
-    // Initialize a fresh plakar repo for the save phase later
+    // Initialize a fresh plakar repo for the save phase
     const repo = new PlakarRepository(REPO_DIR)
     await repo.initialize()
 
     core.setOutput(Outputs.CacheHit, 'false')
     core.setOutput(Outputs.CacheRestored, 'false')
 
-    // Save state for post step
     state.savePrimaryKey(config.key)
     state.saveCacheHit(false)
     state.saveStagingDir(REPO_DIR)
@@ -80,53 +56,47 @@ export async function restore(config: Config): Promise<void> {
     return
   }
 
-  // Step 7: Download all packs directly into the repo structure
-  // This reconstructs the plakar repository exactly as it was saved —
-  // we must NOT call `plakar create` because that would overwrite the
-  // CONFIG/state with a fresh repo, corrupting the restored data.
-  core.info(`Downloading ${index.packs.length} packs...`)
-  let totalSize = 0
+  core.info(`Cache restored from key: ${matchedKey} (exact: ${exactMatch})`)
 
-  for (const pack of index.packs) {
-    const destPath = path.join(REPO_DIR, pack.relativePath)
-    await io.mkdirP(path.dirname(destPath))
-    const success = await storage.downloadPack(pack, destPath)
-    if (!success) {
-      throw new Error(`Failed to download pack: ${pack.hash}`)
-    }
-    totalSize += pack.sizeBytes
-  }
-
-  core.info(
-    `Downloaded ${index.packs.length} packs (${formatBytes(totalSize)})`
-  )
-
-  // Step 8: Restore files using plakar (repo was reconstructed from packs)
-  // plakar restore -to <dir> creates <dir>/<backed-up-dir-name>/...
-  // so we must restore to the PARENT of each backed-up path to place
-  // files at their original location.
+  // Step 6: Find the snapshot to restore
   const repo = new PlakarRepository(REPO_DIR)
   const cli = repo.getCLI()
+  const snapshots = await cli.listSnapshots()
+
+  if (snapshots.length === 0) {
+    throw new Error('Plakar repo restored from cache but contains no snapshots')
+  }
+
+  // Use the most recent snapshot (last line from `plakar ls`)
+  const lastSnapshot = snapshots[snapshots.length - 1]
+  // Extract snapshot ID (first hex token)
+  const snapshotMatch = lastSnapshot.match(/\b([0-9a-f]{8,})\b/i)
+  if (!snapshotMatch) {
+    throw new Error(`Could not parse snapshot ID from: ${lastSnapshot}`)
+  }
+  const snapshotId = snapshotMatch[1]
+  core.info(`Restoring snapshot: ${snapshotId}`)
+
+  // Step 7: Restore files using plakar
   for (const cachePath of config.paths) {
     const absPath = path.resolve(cachePath)
     const parentDir = path.dirname(absPath)
-    core.info(`Restoring to parent dir: ${parentDir} (for ${cachePath})`)
-    await cli.restore(index.snapshotId, parentDir)
+    core.info(`Restoring to: ${parentDir} (for ${cachePath})`)
+    await cli.restore(snapshotId, parentDir)
   }
 
-  // Step 9: Set outputs
+  // Step 8: Set outputs
   core.setOutput(Outputs.CacheHit, exactMatch.toString())
-  core.setOutput(Outputs.CacheMatchedKey, index.key)
+  core.setOutput(Outputs.CacheMatchedKey, matchedKey.replace(CACHE_KEY_PREFIX, ''))
   core.setOutput(Outputs.CacheRestored, 'true')
-  core.setOutput(Outputs.CacheSize, totalSize.toString())
 
-  // Step 10: Save state for post step
+  // Step 9: Save state for post step
   state.savePrimaryKey(config.key)
-  state.saveMatchedKey(index.key)
+  state.saveMatchedKey(matchedKey.replace(CACHE_KEY_PREFIX, ''))
   state.saveCacheHit(exactMatch)
   state.saveStagingDir(REPO_DIR)
-  state.saveSnapshotId(index.snapshotId)
-  state.savePackManifest(index.packs)
+  state.saveSnapshotId(snapshotId)
+  state.savePackManifest([])
 
   core.info('Cache restored successfully')
 }

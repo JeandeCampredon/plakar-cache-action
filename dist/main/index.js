@@ -161,7 +161,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.PLAKAR_TOOL_NAME = exports.DEFAULT_PACK_SIZE_MB = exports.INDEX_CACHE_PREFIX = exports.PACK_CACHE_PREFIX = exports.REPO_DIR = exports.INDEX_DIR = exports.TRANSFER_DIR = exports.STAGING_DIR = exports.StateKeys = exports.Outputs = exports.Inputs = void 0;
+exports.PLAKAR_TOOL_NAME = exports.DEFAULT_PACK_SIZE_MB = exports.INDEX_CACHE_PREFIX = exports.PACK_CACHE_PREFIX = exports.CACHE_KEY_PREFIX = exports.REPO_DIR = exports.INDEX_DIR = exports.TRANSFER_DIR = exports.STAGING_DIR = exports.StateKeys = exports.Outputs = exports.Inputs = void 0;
 const os = __importStar(__nccwpck_require__(70857));
 const path = __importStar(__nccwpck_require__(16928));
 var Inputs;
@@ -202,6 +202,7 @@ exports.STAGING_DIR = path.join(os.homedir(), '.plakar-stage');
 exports.TRANSFER_DIR = path.join(exports.STAGING_DIR, 'transfer');
 exports.INDEX_DIR = path.join(exports.STAGING_DIR, 'index');
 exports.REPO_DIR = path.join(exports.STAGING_DIR, 'repo');
+exports.CACHE_KEY_PREFIX = 'plakar-v1-';
 exports.PACK_CACHE_PREFIX = 'plakar/pack/';
 exports.INDEX_CACHE_PREFIX = 'plakar/index/';
 exports.DEFAULT_PACK_SIZE_MB = 25;
@@ -704,24 +705,14 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.restore = restore;
+const cache = __importStar(__nccwpck_require__(5116));
 const core = __importStar(__nccwpck_require__(37484));
 const io = __importStar(__nccwpck_require__(94994));
 const path = __importStar(__nccwpck_require__(16928));
 const constants_1 = __nccwpck_require__(88729);
 const installer_1 = __nccwpck_require__(24026);
 const repository_1 = __nccwpck_require__(94280);
-const github_1 = __nccwpck_require__(55235);
 const state = __importStar(__nccwpck_require__(36197));
-function createStorageBackend(config) {
-    switch (config.storageBackend) {
-        case 'github':
-            return new github_1.GitHubCacheStorage();
-        case 'azure':
-            throw new Error('Azure storage backend is not yet implemented');
-        case 's3':
-            throw new Error('S3 storage backend is not yet implemented');
-    }
-}
 function formatBytes(bytes) {
     if (bytes === 0)
         return '0 B';
@@ -732,86 +723,66 @@ function formatBytes(bytes) {
 async function restore(config) {
     // Step 1: Install plakar binary
     await (0, installer_1.installPlakar)(config.plakarVersion);
-    // Step 2: Create working directories (but do NOT create a plakar repo yet)
+    // Step 2: Create working directories
     await io.mkdirP(constants_1.REPO_DIR);
     await io.mkdirP(constants_1.TRANSFER_DIR);
     await io.mkdirP(constants_1.INDEX_DIR);
-    // Step 3: Create storage backend
-    const storage = createStorageBackend(config);
-    // Step 4: Try exact key match
-    core.info(`Looking for cache with key: ${config.key}`);
-    let index = await storage.loadIndex(config.key);
-    let exactMatch = false;
-    if (index) {
-        exactMatch = true;
-        core.info(`Exact cache hit for key: ${config.key}`);
-    }
-    // Step 5: If no exact match, try restore-keys
-    if (!index && config.restoreKeys.length > 0) {
-        for (const restoreKey of config.restoreKeys) {
-            core.info(`Trying restore key prefix: ${restoreKey}`);
-            index = await storage.loadIndexByPrefix(restoreKey);
-            if (index) {
-                core.info(`Cache restored from prefix match: ${index.key}`);
-                break;
-            }
-        }
-    }
-    // Step 6: No cache found — cold cache
-    if (!index) {
+    // Step 3: Build cache keys
+    const primaryCacheKey = `${constants_1.CACHE_KEY_PREFIX}${config.key}`;
+    const restoreCacheKeys = config.restoreKeys.map(k => `${constants_1.CACHE_KEY_PREFIX}${k}`);
+    // Step 4: Try to restore the plakar repo from a single cache entry
+    core.info(`Looking for cache with key: ${primaryCacheKey}`);
+    const matchedKey = await cache.restoreCache([constants_1.REPO_DIR], primaryCacheKey, restoreCacheKeys);
+    const exactMatch = matchedKey === primaryCacheKey;
+    // Step 5: No cache found — cold cache
+    if (!matchedKey) {
         core.info('No cache found — cold cache');
-        // Initialize a fresh plakar repo for the save phase later
+        // Initialize a fresh plakar repo for the save phase
         const repo = new repository_1.PlakarRepository(constants_1.REPO_DIR);
         await repo.initialize();
         core.setOutput(constants_1.Outputs.CacheHit, 'false');
         core.setOutput(constants_1.Outputs.CacheRestored, 'false');
-        // Save state for post step
         state.savePrimaryKey(config.key);
         state.saveCacheHit(false);
         state.saveStagingDir(constants_1.REPO_DIR);
         state.savePackManifest([]);
         return;
     }
-    // Step 7: Download all packs directly into the repo structure
-    // This reconstructs the plakar repository exactly as it was saved —
-    // we must NOT call `plakar create` because that would overwrite the
-    // CONFIG/state with a fresh repo, corrupting the restored data.
-    core.info(`Downloading ${index.packs.length} packs...`);
-    let totalSize = 0;
-    for (const pack of index.packs) {
-        const destPath = path.join(constants_1.REPO_DIR, pack.relativePath);
-        await io.mkdirP(path.dirname(destPath));
-        const success = await storage.downloadPack(pack, destPath);
-        if (!success) {
-            throw new Error(`Failed to download pack: ${pack.hash}`);
-        }
-        totalSize += pack.sizeBytes;
-    }
-    core.info(`Downloaded ${index.packs.length} packs (${formatBytes(totalSize)})`);
-    // Step 8: Restore files using plakar (repo was reconstructed from packs)
-    // plakar restore -to <dir> creates <dir>/<backed-up-dir-name>/...
-    // so we must restore to the PARENT of each backed-up path to place
-    // files at their original location.
+    core.info(`Cache restored from key: ${matchedKey} (exact: ${exactMatch})`);
+    // Step 6: Find the snapshot to restore
     const repo = new repository_1.PlakarRepository(constants_1.REPO_DIR);
     const cli = repo.getCLI();
+    const snapshots = await cli.listSnapshots();
+    if (snapshots.length === 0) {
+        throw new Error('Plakar repo restored from cache but contains no snapshots');
+    }
+    // Use the most recent snapshot (last line from `plakar ls`)
+    const lastSnapshot = snapshots[snapshots.length - 1];
+    // Extract snapshot ID (first hex token)
+    const snapshotMatch = lastSnapshot.match(/\b([0-9a-f]{8,})\b/i);
+    if (!snapshotMatch) {
+        throw new Error(`Could not parse snapshot ID from: ${lastSnapshot}`);
+    }
+    const snapshotId = snapshotMatch[1];
+    core.info(`Restoring snapshot: ${snapshotId}`);
+    // Step 7: Restore files using plakar
     for (const cachePath of config.paths) {
         const absPath = path.resolve(cachePath);
         const parentDir = path.dirname(absPath);
-        core.info(`Restoring to parent dir: ${parentDir} (for ${cachePath})`);
-        await cli.restore(index.snapshotId, parentDir);
+        core.info(`Restoring to: ${parentDir} (for ${cachePath})`);
+        await cli.restore(snapshotId, parentDir);
     }
-    // Step 9: Set outputs
+    // Step 8: Set outputs
     core.setOutput(constants_1.Outputs.CacheHit, exactMatch.toString());
-    core.setOutput(constants_1.Outputs.CacheMatchedKey, index.key);
+    core.setOutput(constants_1.Outputs.CacheMatchedKey, matchedKey.replace(constants_1.CACHE_KEY_PREFIX, ''));
     core.setOutput(constants_1.Outputs.CacheRestored, 'true');
-    core.setOutput(constants_1.Outputs.CacheSize, totalSize.toString());
-    // Step 10: Save state for post step
+    // Step 9: Save state for post step
     state.savePrimaryKey(config.key);
-    state.saveMatchedKey(index.key);
+    state.saveMatchedKey(matchedKey.replace(constants_1.CACHE_KEY_PREFIX, ''));
     state.saveCacheHit(exactMatch);
     state.saveStagingDir(constants_1.REPO_DIR);
-    state.saveSnapshotId(index.snapshotId);
-    state.savePackManifest(index.packs);
+    state.saveSnapshotId(snapshotId);
+    state.savePackManifest([]);
     core.info('Cache restored successfully');
 }
 //# sourceMappingURL=restore.js.map
@@ -911,180 +882,6 @@ function getPackManifest() {
     return JSON.parse(raw);
 }
 //# sourceMappingURL=state.js.map
-
-/***/ }),
-
-/***/ 55235:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.GitHubCacheStorage = void 0;
-const cache = __importStar(__nccwpck_require__(5116));
-const core = __importStar(__nccwpck_require__(37484));
-const io = __importStar(__nccwpck_require__(94994));
-const fs = __importStar(__nccwpck_require__(79896));
-const path = __importStar(__nccwpck_require__(16928));
-const constants_1 = __nccwpck_require__(88729);
-class GitHubCacheStorage {
-    getTransferPath(hash) {
-        return path.join(constants_1.TRANSFER_DIR, hash);
-    }
-    /**
-     * Returns a canonical path for index files.
-     * Must be the same for save and restore so that @actions/cache
-     * computes an identical version hash (paths are part of the hash).
-     */
-    getIndexPath() {
-        return path.join(constants_1.INDEX_DIR, 'index.json');
-    }
-    async uploadPack(pack, filePath) {
-        const cacheKey = `${constants_1.PACK_CACHE_PREFIX}${pack.hash}`;
-        const transferPath = this.getTransferPath(pack.hash);
-        // Copy to canonical transfer location
-        await io.mkdirP(path.dirname(transferPath));
-        await fs.promises.copyFile(filePath, transferPath);
-        try {
-            await cache.saveCache([transferPath], cacheKey);
-            core.debug(`Uploaded pack ${pack.hash} (${pack.sizeBytes} bytes)`);
-            return true;
-        }
-        catch (error) {
-            if (error instanceof cache.ReserveCacheError ||
-                (error instanceof Error &&
-                    error.message.includes('already exists'))) {
-                core.debug(`Pack ${pack.hash} already exists in cache (dedup hit)`);
-                return false;
-            }
-            throw error;
-        }
-        finally {
-            // Clean up transfer file
-            await fs.promises.unlink(transferPath).catch(() => { });
-        }
-    }
-    async downloadPack(pack, destPath) {
-        const cacheKey = `${constants_1.PACK_CACHE_PREFIX}${pack.hash}`;
-        const transferPath = this.getTransferPath(pack.hash);
-        // Ensure transfer dir exists
-        await io.mkdirP(path.dirname(transferPath));
-        const restoredKey = await cache.restoreCache([transferPath], cacheKey);
-        if (!restoredKey) {
-            core.warning(`Pack ${pack.hash} not found in cache`);
-            return false;
-        }
-        // Copy from transfer location to destination
-        await io.mkdirP(path.dirname(destPath));
-        await fs.promises.copyFile(transferPath, destPath);
-        // Clean up transfer file
-        await fs.promises.unlink(transferPath).catch(() => { });
-        core.debug(`Downloaded pack ${pack.hash} (${pack.sizeBytes} bytes)`);
-        return true;
-    }
-    async hasPack(hash) {
-        const cacheKey = `${constants_1.PACK_CACHE_PREFIX}${hash}`;
-        const transferPath = this.getTransferPath(hash);
-        try {
-            const restoredKey = await cache.restoreCache([transferPath], cacheKey, [], { lookupOnly: true });
-            return restoredKey !== undefined;
-        }
-        catch {
-            return false;
-        }
-    }
-    async saveIndex(entry) {
-        const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${entry.key}`;
-        const indexPath = this.getIndexPath();
-        await io.mkdirP(path.dirname(indexPath));
-        await fs.promises.writeFile(indexPath, JSON.stringify(entry, null, 2));
-        try {
-            await cache.saveCache([indexPath], cacheKey);
-            core.info(`Saved index for key: ${entry.key}`);
-        }
-        catch (error) {
-            if (error instanceof cache.ReserveCacheError ||
-                (error instanceof Error &&
-                    error.message.includes('already exists'))) {
-                core.warning(`Index for key ${entry.key} already exists — cache entry is immutable`);
-                return;
-            }
-            throw error;
-        }
-        finally {
-            await fs.promises.unlink(indexPath).catch(() => { });
-        }
-    }
-    async loadIndex(key) {
-        const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${key}`;
-        const indexPath = this.getIndexPath();
-        await io.mkdirP(path.dirname(indexPath));
-        const restoredKey = await cache.restoreCache([indexPath], cacheKey);
-        if (!restoredKey) {
-            return null;
-        }
-        try {
-            const content = await fs.promises.readFile(indexPath, 'utf-8');
-            return JSON.parse(content);
-        }
-        finally {
-            await fs.promises.unlink(indexPath).catch(() => { });
-        }
-    }
-    async loadIndexByPrefix(prefix) {
-        const cacheKey = `${constants_1.INDEX_CACHE_PREFIX}${prefix}`;
-        const indexPath = this.getIndexPath();
-        await io.mkdirP(path.dirname(indexPath));
-        // Use restoreKeys for prefix matching — the primary key won't match
-        // exactly, but the restore-key prefix will find the closest entry
-        const restoredKey = await cache.restoreCache([indexPath], cacheKey, [cacheKey]);
-        if (!restoredKey) {
-            return null;
-        }
-        try {
-            const content = await fs.promises.readFile(indexPath, 'utf-8');
-            return JSON.parse(content);
-        }
-        finally {
-            await fs.promises.unlink(indexPath).catch(() => { });
-        }
-    }
-}
-exports.GitHubCacheStorage = GitHubCacheStorage;
-//# sourceMappingURL=github.js.map
 
 /***/ }),
 
