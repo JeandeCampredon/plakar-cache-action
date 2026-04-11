@@ -1,0 +1,10 @@
+{
+  "name": "@zk47/jot",
+  "version": "0.0.1",
+  "dependencies": {
+    "@zk47/cc": "workspace:*",
+    "@zk47/fa": "workspace:*",
+    "@zk47/gd": "workspace:*",
+    "openapi-typescript": "^7.10.1"
+  }
+}

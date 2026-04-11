@@ -1,0 +1,19 @@
+{
+  "name": "@zk47/rul",
+  "version": "0.0.0",
+  "dependencies": {
+    "@azure/identity": "^4.13.0",
+    "@azure/monitor-query-logs": "^1.0.0",
+    "@azure/msal-node": "^3.8.1",
+    "@js-temporal/polyfill": "^0.5.1",
+    "@zk47/gb": "workspace:*",
+    "@zk47/ge": "workspace:*",
+    "hono": "^4.11.7",
+    "jose": "^6.1.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.2.21",
+    "@zk47/ca": "workspace:*",
+    "@zk47/cd": "workspace:*"
+  }
+}

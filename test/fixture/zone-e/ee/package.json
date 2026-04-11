@@ -1,0 +1,11 @@
+{
+  "name": "@zk47/ee",
+  "devDependencies": {
+    "@azure/storage-blob": "^12.29.1",
+    "@bunny.net/storage-sdk": "^0.3.0",
+    "@types/semver": "^7.7.1",
+    "@zk47/ca": "workspace:*",
+    "@zk47/cd": "workspace:*",
+    "semver": "^7.7.3"
+  }
+}

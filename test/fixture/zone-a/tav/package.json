@@ -1,0 +1,11 @@
+{
+  "name": "@zk47/tav",
+  "version": "0.0.1",
+  "dependencies": {
+    "@zk47/cc": "workspace:*",
+    "@zk47/fa": "workspace:*",
+    "@zk47/fd": "workspace:*",
+    "@zk47/gd": "workspace:*",
+    "openapi-typescript": "^7.10.1"
+  }
+}

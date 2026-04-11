@@ -1,0 +1,15 @@
+{
+  "name": "@zk47/hb",
+  "version": "0.0.0",
+  "dependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "@zk47/cb": "workspace:*",
+    "@zk47/ed": "workspace:*",
+    "@zk47/ee": "workspace:*",
+    "css-loader": "~7.1.2",
+    "dotenv": "^16.4.7",
+    "postcss-loader": "^8.1.1",
+    "style-loader": "~4.0.0",
+    "tailwindcss": "^4.1.17"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@zk47/kor",
+  "version": "0.0.0",
+  "dependencies": {
+    "@azure/identity": "^4.13.0",
+    "@azure/msal-node": "^3.8.1",
+    "@azure/storage-blob": "^12.29.1",
+    "@zk47/gb": "workspace:*",
+    "hono": "^4.11.7",
+    "jose": "^6.1.1"
+  },
+  "devDependencies": {
+    "@zk47/ca": "workspace:*",
+    "@zk47/cd": "workspace:*"
+  }
+}

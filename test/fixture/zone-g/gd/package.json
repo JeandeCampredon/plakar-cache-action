@@ -1,0 +1,7 @@
+{
+  "name": "@zk47/gd",
+  "devDependencies": {
+    "@zk47/ca": "workspace:*",
+    "@zk47/ed": "workspace:*"
+  }
+}

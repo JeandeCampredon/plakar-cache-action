@@ -1,0 +1,14 @@
+{
+  "name": "@zk47/ed",
+  "version": "0.0.0",
+  "devDependencies": {
+    "@cdktf-providers/bunnyway-bunnynet": "^0.11.1",
+    "@cdktf/provider-azuread": "^14.2.0",
+    "@cdktf/provider-azurerm": "^14.20.0",
+    "@cdktf/provider-random": "^3.0.0",
+    "@zk47/ca": "workspace:*",
+    "@zk47/cd": "workspace:*",
+    "constructs": "^10.4.3",
+    "dotenv": "17.2.2"
+  }
+}

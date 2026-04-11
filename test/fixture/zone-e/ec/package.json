@@ -1,0 +1,23 @@
+{
+  "name": "@zk47/ec",
+  "version": "0.0.0",
+  "devDependencies": {
+    "@cdktf/provider-azuread": "^14.2.0",
+    "@cdktf/provider-azurerm": "^14.20.0",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.2.1",
+    "@zk47/ca": "workspace:*",
+    "@zk47/cd": "workspace:*",
+    "@zk47/ea": "workspace:*",
+    "@zk47/ed": "workspace:*",
+    "@zk47/gd": "workspace:*",
+    "@zk47/pax": "workspace:*",
+    "@zk47/qry": "workspace:*",
+    "constructs": "^10.4.2",
+    "dotenv": "^17.2.3",
+    "jest": "^30.0.5",
+    "ts-jest": "^29.4.1",
+    "ts-node": "^10.9.2",
+    "tsx": "^4.20.6"
+  }
+}

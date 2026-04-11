@@ -1,0 +1,33 @@
+{
+  "name": "@zk47/dex",
+  "version": "0.0.1",
+  "dependencies": {
+    "@fluentui/react": "^8.106.4",
+    "@microsoft/sp-application-base": "1.22.1",
+    "@microsoft/sp-component-base": "1.22.1",
+    "@microsoft/sp-core-library": "1.22.1",
+    "@microsoft/sp-lodash-subset": "1.22.1",
+    "@microsoft/sp-office-ui-fabric-core": "1.22.1",
+    "@microsoft/sp-property-pane": "1.22.1",
+    "@microsoft/sp-webpart-base": "1.22.1",
+    "@zk47/ge": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tslib": "2.3.1"
+  },
+  "devDependencies": {
+    "@microsoft/sp-module-interfaces": "1.22.1",
+    "@microsoft/spfx-heft-plugins": "1.22.1",
+    "@microsoft/spfx-web-build-rig": "1.22.1",
+    "@rushstack/heft": "1.1.2",
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.1",
+    "@types/webpack-env": "~1.15.2",
+    "@zk47/ca": "workspace:*",
+    "@zk47/cd": "workspace:*",
+    "@zk47/ed": "workspace:*",
+    "@zk47/ee": "workspace:*",
+    "@zk47/hb": "workspace:*",
+    "dotenv": "^16.4.7"
+  }
+}
