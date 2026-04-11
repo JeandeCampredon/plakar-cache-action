@@ -41,9 +41,6 @@ jobs:
         with:
           path: test/fixture/node_modules
           key: ${{ env.CACHE_KEY }}
-          restore-keys: |
-            test-bun-${{ github.run_id }}-
-            test-bun-
           pack-size: '25'
 
       - name: Verify cold cache outputs
