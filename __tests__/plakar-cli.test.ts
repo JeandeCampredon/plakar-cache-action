@@ -13,7 +13,6 @@ vi.mock('@actions/core', () => ({
 import * as exec from '@actions/exec'
 import { PlakarCLI } from '../src/plakar/cli'
 
-const mockExec = vi.mocked(exec.exec)
 const mockGetExecOutput = vi.mocked(exec.getExecOutput)
 
 describe('PlakarCLI', () => {
@@ -26,17 +25,29 @@ describe('PlakarCLI', () => {
 
   describe('create', () => {
     it('runs plakar -no-agent at <path> create -plaintext', async () => {
-      mockExec.mockResolvedValue(0)
+      mockGetExecOutput.mockResolvedValue({
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+      })
 
       await cli.create()
 
-      expect(mockExec).toHaveBeenCalledWith('plakar', [
-        '-no-agent',
-        'at',
-        '/tmp/test-repo',
-        'create',
-        '-plaintext',
-      ])
+      expect(mockGetExecOutput).toHaveBeenCalledWith(
+        'plakar',
+        ['-no-agent', 'at', '/tmp/test-repo', 'create', '-plaintext'],
+        { ignoreReturnCode: true }
+      )
+    })
+
+    it('throws on non-zero exit code', async () => {
+      mockGetExecOutput.mockResolvedValue({
+        exitCode: 1,
+        stdout: '',
+        stderr: 'directory not empty',
+      })
+
+      await expect(cli.create()).rejects.toThrow('plakar create failed')
     })
   })
 
@@ -50,14 +61,11 @@ describe('PlakarCLI', () => {
 
       const snapshotId = await cli.backup(['/cache/dir1', '/cache/dir2'])
 
-      expect(mockGetExecOutput).toHaveBeenCalledWith('plakar', [
-        '-no-agent',
-        'at',
-        '/tmp/test-repo',
-        'backup',
-        '/cache/dir1',
-        '/cache/dir2',
-      ])
+      expect(mockGetExecOutput).toHaveBeenCalledWith(
+        'plakar',
+        ['-no-agent', 'at', '/tmp/test-repo', 'backup', '/cache/dir1', '/cache/dir2'],
+        { ignoreReturnCode: true }
+      )
       expect(snapshotId).toBe('abc123def456')
     })
 
@@ -94,15 +102,11 @@ describe('PlakarCLI', () => {
 
       await cli.restore('abc123', '/target')
 
-      expect(mockGetExecOutput).toHaveBeenCalledWith('plakar', [
-        '-no-agent',
-        'at',
-        '/tmp/test-repo',
-        'restore',
-        '-to',
-        '/target',
-        'abc123',
-      ])
+      expect(mockGetExecOutput).toHaveBeenCalledWith(
+        'plakar',
+        ['-no-agent', 'at', '/tmp/test-repo', 'restore', '-to', '/target', 'abc123'],
+        { ignoreReturnCode: true }
+      )
     })
 
     it('throws on failure', async () => {

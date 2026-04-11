@@ -263,14 +263,17 @@ class PlakarCLI {
     }
     async create() {
         core.info(`Initializing plakar repository at ${this.repoPath}`);
-        await exec.exec('plakar', [...this.baseArgs(), 'create', '-plaintext']);
+        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', [...this.baseArgs(), 'create', '-plaintext'], { ignoreReturnCode: true });
+        if (exitCode !== 0) {
+            throw new Error(`plakar create failed (exit ${exitCode}): ${stderr || stdout}`);
+        }
     }
     async backup(paths) {
         core.info(`Creating plakar snapshot of: ${paths.join(', ')}`);
         const args = [...this.baseArgs(), 'backup', ...paths];
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', args);
+        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', args, { ignoreReturnCode: true });
         if (exitCode !== 0) {
-            throw new Error(`plakar backup failed: ${stderr}`);
+            throw new Error(`plakar backup failed (exit ${exitCode}): ${stderr || stdout}`);
         }
         // Parse snapshot ID from stdout
         // Expected output contains a snapshot identifier (hex string)
@@ -281,16 +284,16 @@ class PlakarCLI {
     async restore(snapshotId, targetDir) {
         core.info(`Restoring snapshot ${snapshotId} to ${targetDir}`);
         const args = [...this.baseArgs(), 'restore', '-to', targetDir, snapshotId];
-        const { exitCode, stderr } = await exec.getExecOutput('plakar', args);
+        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', args, { ignoreReturnCode: true });
         if (exitCode !== 0) {
-            throw new Error(`plakar restore failed: ${stderr}`);
+            throw new Error(`plakar restore failed (exit ${exitCode}): ${stderr || stdout}`);
         }
         core.info('Restore complete');
     }
     async listSnapshots() {
-        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', [...this.baseArgs(), 'ls'], { silent: true });
+        const { exitCode, stdout, stderr } = await exec.getExecOutput('plakar', [...this.baseArgs(), 'ls'], { silent: true, ignoreReturnCode: true });
         if (exitCode !== 0) {
-            throw new Error(`plakar ls failed: ${stderr}`);
+            throw new Error(`plakar ls failed (exit ${exitCode}): ${stderr || stdout}`);
         }
         return stdout
             .split('\n')

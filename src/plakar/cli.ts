@@ -11,7 +11,14 @@ export class PlakarCLI {
 
   async create(): Promise<void> {
     core.info(`Initializing plakar repository at ${this.repoPath}`)
-    await exec.exec('plakar', [...this.baseArgs(), 'create', '-plaintext'])
+    const { exitCode, stdout, stderr } = await exec.getExecOutput(
+      'plakar',
+      [...this.baseArgs(), 'create', '-plaintext'],
+      { ignoreReturnCode: true }
+    )
+    if (exitCode !== 0) {
+      throw new Error(`plakar create failed (exit ${exitCode}): ${stderr || stdout}`)
+    }
   }
 
   async backup(paths: string[]): Promise<string> {
@@ -19,10 +26,11 @@ export class PlakarCLI {
     const args = [...this.baseArgs(), 'backup', ...paths]
     const { exitCode, stdout, stderr } = await exec.getExecOutput(
       'plakar',
-      args
+      args,
+      { ignoreReturnCode: true }
     )
     if (exitCode !== 0) {
-      throw new Error(`plakar backup failed: ${stderr}`)
+      throw new Error(`plakar backup failed (exit ${exitCode}): ${stderr || stdout}`)
     }
 
     // Parse snapshot ID from stdout
@@ -35,9 +43,13 @@ export class PlakarCLI {
   async restore(snapshotId: string, targetDir: string): Promise<void> {
     core.info(`Restoring snapshot ${snapshotId} to ${targetDir}`)
     const args = [...this.baseArgs(), 'restore', '-to', targetDir, snapshotId]
-    const { exitCode, stderr } = await exec.getExecOutput('plakar', args)
+    const { exitCode, stdout, stderr } = await exec.getExecOutput(
+      'plakar',
+      args,
+      { ignoreReturnCode: true }
+    )
     if (exitCode !== 0) {
-      throw new Error(`plakar restore failed: ${stderr}`)
+      throw new Error(`plakar restore failed (exit ${exitCode}): ${stderr || stdout}`)
     }
     core.info('Restore complete')
   }
@@ -46,10 +58,10 @@ export class PlakarCLI {
     const { exitCode, stdout, stderr } = await exec.getExecOutput(
       'plakar',
       [...this.baseArgs(), 'ls'],
-      { silent: true }
+      { silent: true, ignoreReturnCode: true }
     )
     if (exitCode !== 0) {
-      throw new Error(`plakar ls failed: ${stderr}`)
+      throw new Error(`plakar ls failed (exit ${exitCode}): ${stderr || stdout}`)
     }
 
     return stdout
