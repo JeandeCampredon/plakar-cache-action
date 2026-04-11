@@ -2,7 +2,7 @@ import * as core from '@actions/core'
 import * as io from '@actions/io'
 import * as path from 'path'
 import type { Config } from './config'
-import { Outputs, REPO_DIR } from './constants'
+import { Outputs, REPO_DIR, TRANSFER_DIR, INDEX_DIR } from './constants'
 import { installPlakar } from './plakar/installer'
 import { PlakarRepository } from './plakar/repository'
 import { GitHubCacheStorage } from './storage/github'
@@ -31,9 +31,10 @@ export async function restore(config: Config): Promise<void> {
   // Step 1: Install plakar binary
   await installPlakar(config.plakarVersion)
 
-  // Step 2: Initialize local repository
-  const repo = new PlakarRepository(REPO_DIR)
-  await repo.initialize()
+  // Step 2: Create working directories (but do NOT create a plakar repo yet)
+  await io.mkdirP(REPO_DIR)
+  await io.mkdirP(TRANSFER_DIR)
+  await io.mkdirP(INDEX_DIR)
 
   // Step 3: Create storage backend
   const storage = createStorageBackend(config)
@@ -63,6 +64,11 @@ export async function restore(config: Config): Promise<void> {
   // Step 6: No cache found — cold cache
   if (!index) {
     core.info('No cache found — cold cache')
+
+    // Initialize a fresh plakar repo for the save phase later
+    const repo = new PlakarRepository(REPO_DIR)
+    await repo.initialize()
+
     core.setOutput(Outputs.CacheHit, 'false')
     core.setOutput(Outputs.CacheRestored, 'false')
 
@@ -75,6 +81,9 @@ export async function restore(config: Config): Promise<void> {
   }
 
   // Step 7: Download all packs directly into the repo structure
+  // This reconstructs the plakar repository exactly as it was saved —
+  // we must NOT call `plakar create` because that would overwrite the
+  // CONFIG/state with a fresh repo, corrupting the restored data.
   core.info(`Downloading ${index.packs.length} packs...`)
   let totalSize = 0
 
@@ -92,7 +101,8 @@ export async function restore(config: Config): Promise<void> {
     `Downloaded ${index.packs.length} packs (${formatBytes(totalSize)})`
   )
 
-  // Step 8: Restore files using plakar
+  // Step 8: Restore files using plakar (repo was reconstructed from packs)
+  const repo = new PlakarRepository(REPO_DIR)
   const cli = repo.getCLI()
   await cli.restore(index.snapshotId, '/')
 

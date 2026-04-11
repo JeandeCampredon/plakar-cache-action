@@ -725,9 +725,10 @@ function formatBytes(bytes) {
 async function restore(config) {
     // Step 1: Install plakar binary
     await (0, installer_1.installPlakar)(config.plakarVersion);
-    // Step 2: Initialize local repository
-    const repo = new repository_1.PlakarRepository(constants_1.REPO_DIR);
-    await repo.initialize();
+    // Step 2: Create working directories (but do NOT create a plakar repo yet)
+    await io.mkdirP(constants_1.REPO_DIR);
+    await io.mkdirP(constants_1.TRANSFER_DIR);
+    await io.mkdirP(constants_1.INDEX_DIR);
     // Step 3: Create storage backend
     const storage = createStorageBackend(config);
     // Step 4: Try exact key match
@@ -752,6 +753,9 @@ async function restore(config) {
     // Step 6: No cache found — cold cache
     if (!index) {
         core.info('No cache found — cold cache');
+        // Initialize a fresh plakar repo for the save phase later
+        const repo = new repository_1.PlakarRepository(constants_1.REPO_DIR);
+        await repo.initialize();
         core.setOutput(constants_1.Outputs.CacheHit, 'false');
         core.setOutput(constants_1.Outputs.CacheRestored, 'false');
         // Save state for post step
@@ -762,6 +766,9 @@ async function restore(config) {
         return;
     }
     // Step 7: Download all packs directly into the repo structure
+    // This reconstructs the plakar repository exactly as it was saved —
+    // we must NOT call `plakar create` because that would overwrite the
+    // CONFIG/state with a fresh repo, corrupting the restored data.
     core.info(`Downloading ${index.packs.length} packs...`);
     let totalSize = 0;
     for (const pack of index.packs) {
@@ -774,7 +781,8 @@ async function restore(config) {
         totalSize += pack.sizeBytes;
     }
     core.info(`Downloaded ${index.packs.length} packs (${formatBytes(totalSize)})`);
-    // Step 8: Restore files using plakar
+    // Step 8: Restore files using plakar (repo was reconstructed from packs)
+    const repo = new repository_1.PlakarRepository(constants_1.REPO_DIR);
     const cli = repo.getCLI();
     await cli.restore(index.snapshotId, '/');
     // Step 9: Set outputs
