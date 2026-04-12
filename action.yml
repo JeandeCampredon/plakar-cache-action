@@ -63,6 +63,8 @@ outputs:
     description: 'Size of data transferred in bytes'
   dedup-ratio:
     description: 'Deduplication ratio achieved (e.g. "2.5x")'
+  upload-duration:
+    description: 'Time in seconds spent uploading the cache (measured inside the post step)'
 
 runs:
   using: 'node20'
