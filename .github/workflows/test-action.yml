@@ -33,8 +33,8 @@ jobs:
       dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
       bun-install: ${{ steps.bun-install.outputs.duration }}
       dotnet-install: ${{ steps.dotnet-restore.outputs.duration }}
-      bun-upload: ${{ steps.bun-ul-time.outputs.duration }}
-      dotnet-upload: ${{ steps.dotnet-ul-time.outputs.duration }}
+      bun-upload: ${{ steps.bun-save.outputs.upload-duration }}
+      dotnet-upload: ${{ steps.dotnet-save.outputs.upload-duration }}
       bun-size: ${{ steps.bun-install.outputs.size }}
       dotnet-size: ${{ steps.dotnet-restore.outputs.size }}
     steps:
@@ -99,29 +99,21 @@ jobs:
           echo "=== NuGet packages size: $SIZE ==="
 
       # --- Upload cache ---
-      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
-        id: bun-ul-start
       - name: Save bun cache (plakar)
+        id: bun-save
         uses: ./
         with:
           path: ~/.bun/install/cache
           key: ${{ env.BUN_KEY }}
           pack-size: '25'
-      - name: Measure bun upload time
-        id: bun-ul-time
-        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-ul-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
 
-      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
-        id: dotnet-ul-start
       - name: Save NuGet cache (plakar)
+        id: dotnet-save
         uses: ./
         with:
           path: test/fixture-dotnet/packages
           key: ${{ env.NUGET_KEY }}
           pack-size: '25'
-      - name: Measure dotnet upload time
-        id: dotnet-ul-time
-        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-ul-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
 
       - name: Verify cold cache
         run: |
@@ -229,8 +221,8 @@ jobs:
       dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
       bun-install: ${{ steps.bun-install.outputs.duration }}
       dotnet-install: '0'
-      bun-upload: ${{ steps.bun-ul-time.outputs.duration }}
-      dotnet-upload: ${{ steps.dotnet-ul-time.outputs.duration }}
+      bun-upload: ${{ steps.bun-save.outputs.upload-duration }}
+      dotnet-upload: ${{ steps.dotnet-save.outputs.upload-duration }}
     steps:
       - uses: actions/checkout@v4
 
@@ -291,29 +283,21 @@ jobs:
           echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
 
       # --- Upload cache ---
-      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
-        id: bun-ul-start
       - name: Save bun cache (plakar)
+        id: bun-save
         uses: ./
         with:
           path: ~/.bun/install/cache
           key: test-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
           pack-size: '25'
-      - name: Measure bun upload time
-        id: bun-ul-time
-        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-ul-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
 
-      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
-        id: dotnet-ul-start
       - name: Save NuGet cache (plakar)
+        id: dotnet-save
         uses: ./
         with:
           path: test/fixture-dotnet/packages
           key: test-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
           pack-size: '25'
-      - name: Measure dotnet upload time
-        id: dotnet-ul-time
-        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-ul-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
 
       - name: Report
         run: echo "Plakar delta test passed"

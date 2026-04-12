@@ -188,6 +188,7 @@ var Outputs;
     Outputs["CacheRestored"] = "cache-restored";
     Outputs["CacheSize"] = "cache-size";
     Outputs["DedupRatio"] = "dedup-ratio";
+    Outputs["UploadDuration"] = "upload-duration";
 })(Outputs || (exports.Outputs = Outputs = {}));
 var StateKeys;
 (function (StateKeys) {

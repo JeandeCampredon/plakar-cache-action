@@ -5,6 +5,9 @@ import * as state from './state'
 import type { Config } from './config'
 
 export async function save(config: Config): Promise<void> {
+  // Default upload-duration to 0 (overwritten on successful save)
+  core.setOutput(Outputs.UploadDuration, '0')
+
   // Step 1: Check if saving is disabled
   if (!config.save) {
     core.info('Cache save is disabled (save: false)')
@@ -29,10 +32,13 @@ export async function save(config: Config): Promise<void> {
   core.info(`Saving cache with key: ${cacheKey}`)
   core.info(`Paths: ${config.paths.join(', ')}`)
 
+  const t0 = Date.now()
   try {
     const cacheId = await cache.saveCache(config.paths, cacheKey)
-    core.info(`Cache saved successfully (id: ${cacheId})`)
+    const durationSec = Math.round((Date.now() - t0) / 1000)
+    core.info(`Cache saved successfully (id: ${cacheId}) in ${durationSec}s`)
     core.setOutput(Outputs.CacheSize, cacheId.toString())
+    core.setOutput(Outputs.UploadDuration, durationSec.toString())
   } catch (error) {
     if (
       error instanceof cache.ReserveCacheError ||

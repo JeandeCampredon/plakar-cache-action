@@ -24,6 +24,7 @@ export enum Outputs {
   CacheRestored = 'cache-restored',
   CacheSize = 'cache-size',
   DedupRatio = 'dedup-ratio',
+  UploadDuration = 'upload-duration',
 }
 
 export enum StateKeys {

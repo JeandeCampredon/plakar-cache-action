@@ -188,6 +188,7 @@ var Outputs;
     Outputs["CacheRestored"] = "cache-restored";
     Outputs["CacheSize"] = "cache-size";
     Outputs["DedupRatio"] = "dedup-ratio";
+    Outputs["UploadDuration"] = "upload-duration";
 })(Outputs || (exports.Outputs = Outputs = {}));
 var StateKeys;
 (function (StateKeys) {
@@ -318,6 +319,8 @@ const core = __importStar(__nccwpck_require__(37484));
 const constants_1 = __nccwpck_require__(88729);
 const state = __importStar(__nccwpck_require__(36197));
 async function save(config) {
+    // Default upload-duration to 0 (overwritten on successful save)
+    core.setOutput(constants_1.Outputs.UploadDuration, '0');
     // Step 1: Check if saving is disabled
     if (!config.save) {
         core.info('Cache save is disabled (save: false)');
@@ -338,10 +341,13 @@ async function save(config) {
     const cacheKey = `${constants_1.CACHE_KEY_PREFIX}${primaryKey}`;
     core.info(`Saving cache with key: ${cacheKey}`);
     core.info(`Paths: ${config.paths.join(', ')}`);
+    const t0 = Date.now();
     try {
         const cacheId = await cache.saveCache(config.paths, cacheKey);
-        core.info(`Cache saved successfully (id: ${cacheId})`);
+        const durationSec = Math.round((Date.now() - t0) / 1000);
+        core.info(`Cache saved successfully (id: ${cacheId}) in ${durationSec}s`);
         core.setOutput(constants_1.Outputs.CacheSize, cacheId.toString());
+        core.setOutput(constants_1.Outputs.UploadDuration, durationSec.toString());
     }
     catch (error) {
         if (error instanceof cache.ReserveCacheError ||
