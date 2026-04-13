@@ -16,6 +16,10 @@ env:
   NUGET_KEY: test-nuget-${{ github.run_id }}-${{ github.run_attempt }}
   GH_BUN_KEY: ghcache-bun-${{ github.run_id }}-${{ github.run_attempt }}
   GH_NUGET_KEY: ghcache-nuget-${{ github.run_id }}-${{ github.run_attempt }}
+  GHCOMB_BUN_KEY: ghcomb-bun-${{ github.run_id }}-${{ github.run_attempt }}
+  GHCOMB_NUGET_KEY: ghcomb-nuget-${{ github.run_id }}-${{ github.run_attempt }}
+  S3_BUN_KEY: s3-bun-${{ github.run_id }}-${{ github.run_attempt }}
+  S3_NUGET_KEY: s3-nuget-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   # ════════════════════════════════════════════════
@@ -564,86 +568,792 @@ jobs:
         run: echo "GH Cache delta test passed"
 
   # ════════════════════════════════════════════════
+  #  GITHUB CACHE COMBINED (actions/cache@v4 — post-step save)
+  # ════════════════════════════════════════════════
+  # Uses the combined actions/cache@v4 action (not restore/save split).
+  # The save happens automatically in the post-step, which exposes the
+  # Node 20 socket-leak bug (actions/toolkit#1578) that adds ~1-2 min of
+  # dead time after the job's last step completes. Step-level `date +%s`
+  # cannot measure this — the summary job fetches per-job wall-clock
+  # timing via the Actions API so the leak shows up in the "job total
+  # (incl. post)" row of each comparison table.
+
+  # ──────────────────────────────────────────────
+  # GH Cache combined 1: Cold cache
+  # ──────────────────────────────────────────────
+  ghcache-combined-cold:
+    name: "GH Cache combined 1. Cold cache"
+    runs-on: ubuntu-latest
+    outputs:
+      bun-download: ${{ steps.bun-dl-time.outputs.duration }}
+      dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
+      bun-install: ${{ steps.bun-install.outputs.duration }}
+      dotnet-install: ${{ steps.dotnet-restore.outputs.duration }}
+      bun-upload: '0'
+      dotnet-upload: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      # --- Download cache (cold miss) ---
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: bun-dl-start
+      - name: Cache bun (actions/cache@v4 combined — cold miss)
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.GHCOMB_BUN_KEY }}
+      - name: Measure bun download time
+        id: bun-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: dotnet-dl-start
+      - name: Cache NuGet (actions/cache@v4 combined — cold miss)
+        id: nuget-cache
+        uses: actions/cache@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.GHCOMB_NUGET_KEY }}
+      - name: Measure dotnet download time
+        id: dotnet-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      # --- Install ---
+      - name: Install bun fixture (timed)
+        id: bun-install
+        run: |
+          START=$(date +%s)
+          cd test/fixture && bun install
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+          du -sh ~/.bun/install/cache || true
+
+      - name: Restore dotnet fixture (timed)
+        id: dotnet-restore
+        run: |
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+          du -sh test/fixture-dotnet/packages
+
+      # Upload happens in the post-step — not measured here; captured
+      # by the summary job via the Actions API.
+      - name: Verify cold cache
+        run: echo "GH Cache combined cold test passed"
+
+  # ──────────────────────────────────────────────
+  # GH Cache combined 2: Warm cache — different primary key, prefix fallback
+  # (forces post-step re-save; exposes socket leak)
+  # ──────────────────────────────────────────────
+  ghcache-combined-warm:
+    name: "GH Cache combined 2. Warm cache (no changes)"
+    needs: ghcache-combined-cold
+    runs-on: ubuntu-latest
+    outputs:
+      bun-download: ${{ steps.bun-dl-time.outputs.duration }}
+      dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
+      bun-install: ${{ steps.bun-verify.outputs.duration }}
+      dotnet-install: ${{ steps.dotnet-verify.outputs.duration }}
+      bun-upload: '0'
+      dotnet-upload: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      # Primary key DIFFERS from cold so cache-hit=false and the post-step
+      # performs a save (triggering the socket leak).
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: bun-dl-start
+      - name: Cache bun (actions/cache@v4 combined — warm via prefix)
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ghcomb-bun-warm-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ghcomb-bun-${{ github.run_id }}-
+      - name: Measure bun download time
+        id: bun-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: dotnet-dl-start
+      - name: Cache NuGet (actions/cache@v4 combined — warm via prefix)
+        id: nuget-cache
+        uses: actions/cache@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ghcomb-nuget-warm-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ghcomb-nuget-${{ github.run_id }}-
+      - name: Measure dotnet download time
+        id: dotnet-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - name: Verify cache restored
+        run: |
+          if [ -z "${{ steps.bun-cache.outputs.cache-matched-key }}" ]; then
+            echo "::error::Expected bun cache restored via restore-keys"; exit 1
+          fi
+          if [ -z "${{ steps.nuget-cache.outputs.cache-matched-key }}" ]; then
+            echo "::error::Expected NuGet cache restored via restore-keys"; exit 1
+          fi
+
+      - name: Verify bun install with warm cache
+        id: bun-verify
+        run: |
+          START=$(date +%s)
+          cd test/fixture && bun install
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+
+      - name: Verify dotnet restore with warm cache
+        id: dotnet-verify
+        run: |
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+          echo "GH Cache combined warm test passed"
+      # Post-step will save a NEW cache entry under the primary key →
+      # exhibits the Node 20 socket leak.
+
+  # ──────────────────────────────────────────────
+  # GH Cache combined 3: Warm cache with changes (delta)
+  # ──────────────────────────────────────────────
+  ghcache-combined-delta:
+    name: "GH Cache combined 3. Warm cache (with changes)"
+    needs: ghcache-combined-cold
+    runs-on: ubuntu-latest
+    outputs:
+      bun-download: ${{ steps.bun-dl-time.outputs.duration }}
+      dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
+      bun-install: ${{ steps.bun-install.outputs.duration }}
+      dotnet-install: '0'
+      bun-upload: '0'
+      dotnet-upload: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: bun-dl-start
+      - name: Cache bun (actions/cache@v4 combined — delta via prefix)
+        id: bun-restore
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ghcomb-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ghcomb-bun-${{ github.run_id }}-
+      - name: Measure bun download time
+        id: bun-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: dotnet-dl-start
+      - name: Cache NuGet (actions/cache@v4 combined — delta via prefix)
+        id: nuget-restore
+        uses: actions/cache@v4
+        with:
+          path: test/fixture-dotnet/packages
+          key: ghcomb-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ghcomb-nuget-${{ github.run_id }}-
+      - name: Measure dotnet download time
+        id: dotnet-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - name: Add new bun dependencies
+        id: bun-install
+        run: |
+          START=$(date +%s)
+          cd test/fixture && bun add dayjs fast-glob mime-types 2>/dev/null || true
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        run: echo "GH Cache combined delta test passed"
+      # Post-step saves the changed bun cache under the new primary key.
+
+  # ════════════════════════════════════════════════
+  #  PLAKAR — S3 BACKEND (Scaleway)
+  # ════════════════════════════════════════════════
+  # Gated on the SCW_ACCESS_KEY_ID secret being present. Jobs are skipped
+  # when the repo has no Scaleway credentials configured.
+
+  # ──────────────────────────────────────────────
+  # Plakar S3 1: Cold cache
+  # ──────────────────────────────────────────────
+  plakar-s3-cold:
+    name: "Plakar S3 1. Cold cache"
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SCW_ACCESS_KEY_ID != '' }}
+    outputs:
+      bun-download: ${{ steps.bun-dl-time.outputs.duration }}
+      dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
+      bun-install: ${{ steps.bun-install.outputs.duration }}
+      dotnet-install: ${{ steps.dotnet-restore.outputs.duration }}
+      bun-upload: ${{ steps.bun-save.outputs.upload-duration }}
+      dotnet-upload: ${{ steps.dotnet-save.outputs.upload-duration }}
+      bun-size: ${{ steps.bun-install.outputs.size }}
+      dotnet-size: ${{ steps.dotnet-restore.outputs.size }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: bun-dl-start
+      - name: Restore bun cache (plakar S3 — cold miss expected)
+        id: bun-cache
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.S3_BUN_KEY }}
+          pack-size: '25'
+          save: 'false'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      - name: Measure bun download time
+        id: bun-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: dotnet-dl-start
+      - name: Restore NuGet cache (plakar S3 — cold miss expected)
+        id: nuget-cache
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.S3_NUGET_KEY }}
+          pack-size: '25'
+          save: 'false'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      - name: Measure dotnet download time
+        id: dotnet-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - name: Install bun fixture (timed)
+        id: bun-install
+        run: |
+          START=$(date +%s)
+          cd test/fixture && bun install
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+          SIZE=$(du -sh ~/.bun/install/cache | cut -f1)
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+
+      - name: Restore dotnet fixture (timed)
+        id: dotnet-restore
+        run: |
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+          SIZE=$(du -sh test/fixture-dotnet/packages | cut -f1)
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+
+      - name: Save bun cache (plakar S3)
+        id: bun-save
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.S3_BUN_KEY }}
+          pack-size: '25'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+
+      - name: Save NuGet cache (plakar S3)
+        id: dotnet-save
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.S3_NUGET_KEY }}
+          pack-size: '25'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+
+      - name: Verify cold cache
+        run: |
+          if [ "${{ steps.bun-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "::error::Expected cache-hit=false on cold bun cache"; exit 1
+          fi
+          if [ "${{ steps.nuget-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "::error::Expected cache-hit=false on cold NuGet cache"; exit 1
+          fi
+          echo "Plakar S3 cold test passed"
+
+  # ──────────────────────────────────────────────
+  # Plakar S3 2: Warm cache, no changes
+  # ──────────────────────────────────────────────
+  plakar-s3-warm:
+    name: "Plakar S3 2. Warm cache (no changes)"
+    needs: plakar-s3-cold
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SCW_ACCESS_KEY_ID != '' }}
+    outputs:
+      bun-download: ${{ steps.bun-dl-time.outputs.duration }}
+      dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
+      bun-install: ${{ steps.bun-verify.outputs.duration }}
+      dotnet-install: ${{ steps.dotnet-verify.outputs.duration }}
+      bun-upload: '0'
+      dotnet-upload: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: bun-dl-start
+      - name: Restore bun cache (plakar S3)
+        id: bun-cache
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ env.S3_BUN_KEY }}
+          restore-keys: s3-bun-${{ github.run_id }}-
+          pack-size: '25'
+          save: 'false'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      - name: Measure bun download time
+        id: bun-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: dotnet-dl-start
+      - name: Restore NuGet cache (plakar S3)
+        id: nuget-cache
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: ${{ env.S3_NUGET_KEY }}
+          restore-keys: s3-nuget-${{ github.run_id }}-
+          pack-size: '25'
+          save: 'false'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      - name: Measure dotnet download time
+        id: dotnet-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - name: Verify cache hits
+        run: |
+          if [ "${{ steps.bun-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true for bun cache"; exit 1
+          fi
+          if [ "${{ steps.nuget-cache.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true for NuGet cache"; exit 1
+          fi
+
+      - name: Verify bun install with warm cache
+        id: bun-verify
+        run: |
+          START=$(date +%s)
+          cd test/fixture && bun install
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+
+      - name: Verify dotnet restore with warm cache
+        id: dotnet-verify
+        run: |
+          START=$(date +%s)
+          dotnet restore test/fixture-dotnet/TestProject.csproj --packages test/fixture-dotnet/packages
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+          echo "Plakar S3 warm test passed"
+
+  # ──────────────────────────────────────────────
+  # Plakar S3 3: Warm cache, with changes (delta)
+  # ──────────────────────────────────────────────
+  plakar-s3-delta:
+    name: "Plakar S3 3. Warm cache (with changes)"
+    needs: plakar-s3-cold
+    runs-on: ubuntu-latest
+    if: ${{ secrets.SCW_ACCESS_KEY_ID != '' }}
+    outputs:
+      bun-download: ${{ steps.bun-dl-time.outputs.duration }}
+      dotnet-download: ${{ steps.dotnet-dl-time.outputs.duration }}
+      bun-install: ${{ steps.bun-install.outputs.duration }}
+      dotnet-install: '0'
+      bun-upload: ${{ steps.bun-save.outputs.upload-duration }}
+      dotnet-upload: ${{ steps.dotnet-save.outputs.upload-duration }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.11'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: bun-dl-start
+      - name: Restore bun cache via prefix (plakar S3)
+        id: bun-restore
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
+          key: s3-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: s3-bun-${{ github.run_id }}-
+          pack-size: '25'
+          save: 'false'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      - name: Measure bun download time
+        id: bun-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.bun-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - run: echo "ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        id: dotnet-dl-start
+      - name: Restore NuGet cache via prefix (plakar S3)
+        id: nuget-restore
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: s3-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: s3-nuget-${{ github.run_id }}-
+          pack-size: '25'
+          save: 'false'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+      - name: Measure dotnet download time
+        id: dotnet-dl-time
+        run: echo "duration=$(( $(date +%s) - ${{ steps.dotnet-dl-start.outputs.ts }} ))" >> "$GITHUB_OUTPUT"
+
+      - name: Verify restore
+        run: |
+          if [ "${{ steps.bun-restore.outputs.cache-restored }}" != "true" ]; then
+            echo "::error::Expected cache-restored=true for bun"; exit 1
+          fi
+          if [ "${{ steps.nuget-restore.outputs.cache-restored }}" != "true" ]; then
+            echo "::error::Expected cache-restored=true for NuGet"; exit 1
+          fi
+
+      - name: Add new bun dependencies
+        id: bun-install
+        run: |
+          START=$(date +%s)
+          cd test/fixture && bun add dayjs fast-glob mime-types 2>/dev/null || true
+          echo "duration=$(( $(date +%s) - START ))" >> "$GITHUB_OUTPUT"
+
+      - name: Save bun cache (plakar S3)
+        id: bun-save
+        uses: ./
+        with:
+          path: ~/.bun/install/cache
+          key: s3-bun-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          pack-size: '25'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+
+      - name: Save NuGet cache (plakar S3)
+        id: dotnet-save
+        uses: ./
+        with:
+          path: test/fixture-dotnet/packages
+          key: s3-nuget-changed-${{ github.run_id }}-${{ github.run_attempt }}
+          pack-size: '25'
+          storage-backend: 's3'
+          s3-endpoint: 'https://s3.fr-par.scw.cloud'
+          s3-bucket: 'test-plakar-abcdef'
+          s3-region: 'fr-par'
+          s3-access-key-id: ${{ secrets.SCW_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.SCW_SECRET_ACCESS_KEY }}
+
+      - name: Report
+        run: echo "Plakar S3 delta test passed"
+
+  # ════════════════════════════════════════════════
   #  SUMMARY — comparison tables
   # ════════════════════════════════════════════════
   summary:
     name: "Summary — Plakar vs actions/cache"
     if: always()
-    needs: [plakar-cold, plakar-warm, plakar-delta, ghcache-cold, ghcache-warm, ghcache-delta]
+    needs:
+      - plakar-cold
+      - plakar-warm
+      - plakar-delta
+      - ghcache-cold
+      - ghcache-warm
+      - ghcache-delta
+      - ghcache-combined-cold
+      - ghcache-combined-warm
+      - ghcache-combined-delta
+      - plakar-s3-cold
+      - plakar-s3-warm
+      - plakar-s3-delta
     runs-on: ubuntu-latest
     steps:
+      # Fetch wall-clock timing for every job in this run (including post-steps)
+      # via the Actions API. Step-level `date +%s` cannot measure post-step
+      # overhead — this is the only way to expose the Node 20 socket leak that
+      # affects actions/cache@v4 combined.
+      - name: Fetch per-job wall-clock timings
+        id: job-times
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.listJobsForWorkflowRun({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+              per_page: 100,
+            });
+            const out = {};
+            for (const j of data.jobs) {
+              if (!j.started_at || !j.completed_at) continue;
+              const secs = Math.round(
+                (new Date(j.completed_at).getTime() - new Date(j.started_at).getTime()) / 1000
+              );
+              out[j.name] = secs;
+            }
+            core.setOutput('times', JSON.stringify(out));
+            core.info('Per-job wall-clock timings: ' + JSON.stringify(out, null, 2));
+
       - name: Print comparison tables
+        env:
+          JOB_TIMES: ${{ steps.job-times.outputs.times }}
+          # Cache sizes (from plakar-cold)
+          BUN_SIZE: ${{ needs.plakar-cold.outputs.bun-size }}
+          DOTNET_SIZE: ${{ needs.plakar-cold.outputs.dotnet-size }}
+          # --- Plakar (github backend) ---
+          P_COLD_BUN_DL: ${{ needs.plakar-cold.outputs.bun-download }}
+          P_COLD_DOT_DL: ${{ needs.plakar-cold.outputs.dotnet-download }}
+          P_COLD_BUN_IN: ${{ needs.plakar-cold.outputs.bun-install }}
+          P_COLD_DOT_IN: ${{ needs.plakar-cold.outputs.dotnet-install }}
+          P_COLD_BUN_UL: ${{ needs.plakar-cold.outputs.bun-upload }}
+          P_COLD_DOT_UL: ${{ needs.plakar-cold.outputs.dotnet-upload }}
+          P_WARM_BUN_DL: ${{ needs.plakar-warm.outputs.bun-download }}
+          P_WARM_DOT_DL: ${{ needs.plakar-warm.outputs.dotnet-download }}
+          P_WARM_BUN_IN: ${{ needs.plakar-warm.outputs.bun-install }}
+          P_WARM_DOT_IN: ${{ needs.plakar-warm.outputs.dotnet-install }}
+          P_WARM_BUN_UL: ${{ needs.plakar-warm.outputs.bun-upload }}
+          P_WARM_DOT_UL: ${{ needs.plakar-warm.outputs.dotnet-upload }}
+          P_DELTA_BUN_DL: ${{ needs.plakar-delta.outputs.bun-download }}
+          P_DELTA_DOT_DL: ${{ needs.plakar-delta.outputs.dotnet-download }}
+          P_DELTA_BUN_IN: ${{ needs.plakar-delta.outputs.bun-install }}
+          P_DELTA_DOT_IN: ${{ needs.plakar-delta.outputs.dotnet-install }}
+          P_DELTA_BUN_UL: ${{ needs.plakar-delta.outputs.bun-upload }}
+          P_DELTA_DOT_UL: ${{ needs.plakar-delta.outputs.dotnet-upload }}
+          # --- actions/cache restore+save ---
+          GH_COLD_BUN_DL: ${{ needs.ghcache-cold.outputs.bun-download }}
+          GH_COLD_DOT_DL: ${{ needs.ghcache-cold.outputs.dotnet-download }}
+          GH_COLD_BUN_IN: ${{ needs.ghcache-cold.outputs.bun-install }}
+          GH_COLD_DOT_IN: ${{ needs.ghcache-cold.outputs.dotnet-install }}
+          GH_COLD_BUN_UL: ${{ needs.ghcache-cold.outputs.bun-upload }}
+          GH_COLD_DOT_UL: ${{ needs.ghcache-cold.outputs.dotnet-upload }}
+          GH_WARM_BUN_DL: ${{ needs.ghcache-warm.outputs.bun-download }}
+          GH_WARM_DOT_DL: ${{ needs.ghcache-warm.outputs.dotnet-download }}
+          GH_WARM_BUN_IN: ${{ needs.ghcache-warm.outputs.bun-install }}
+          GH_WARM_DOT_IN: ${{ needs.ghcache-warm.outputs.dotnet-install }}
+          GH_WARM_BUN_UL: ${{ needs.ghcache-warm.outputs.bun-upload }}
+          GH_WARM_DOT_UL: ${{ needs.ghcache-warm.outputs.dotnet-upload }}
+          GH_DELTA_BUN_DL: ${{ needs.ghcache-delta.outputs.bun-download }}
+          GH_DELTA_DOT_DL: ${{ needs.ghcache-delta.outputs.dotnet-download }}
+          GH_DELTA_BUN_IN: ${{ needs.ghcache-delta.outputs.bun-install }}
+          GH_DELTA_DOT_IN: ${{ needs.ghcache-delta.outputs.dotnet-install }}
+          GH_DELTA_BUN_UL: ${{ needs.ghcache-delta.outputs.bun-upload }}
+          GH_DELTA_DOT_UL: ${{ needs.ghcache-delta.outputs.dotnet-upload }}
+          # --- actions/cache combined ---
+          GC_COLD_BUN_DL: ${{ needs.ghcache-combined-cold.outputs.bun-download }}
+          GC_COLD_DOT_DL: ${{ needs.ghcache-combined-cold.outputs.dotnet-download }}
+          GC_COLD_BUN_IN: ${{ needs.ghcache-combined-cold.outputs.bun-install }}
+          GC_COLD_DOT_IN: ${{ needs.ghcache-combined-cold.outputs.dotnet-install }}
+          GC_WARM_BUN_DL: ${{ needs.ghcache-combined-warm.outputs.bun-download }}
+          GC_WARM_DOT_DL: ${{ needs.ghcache-combined-warm.outputs.dotnet-download }}
+          GC_WARM_BUN_IN: ${{ needs.ghcache-combined-warm.outputs.bun-install }}
+          GC_WARM_DOT_IN: ${{ needs.ghcache-combined-warm.outputs.dotnet-install }}
+          GC_DELTA_BUN_DL: ${{ needs.ghcache-combined-delta.outputs.bun-download }}
+          GC_DELTA_DOT_DL: ${{ needs.ghcache-combined-delta.outputs.dotnet-download }}
+          GC_DELTA_BUN_IN: ${{ needs.ghcache-combined-delta.outputs.bun-install }}
+          GC_DELTA_DOT_IN: ${{ needs.ghcache-combined-delta.outputs.dotnet-install }}
+          # --- Plakar S3 ---
+          S3_COLD_BUN_DL: ${{ needs.plakar-s3-cold.outputs.bun-download }}
+          S3_COLD_DOT_DL: ${{ needs.plakar-s3-cold.outputs.dotnet-download }}
+          S3_COLD_BUN_IN: ${{ needs.plakar-s3-cold.outputs.bun-install }}
+          S3_COLD_DOT_IN: ${{ needs.plakar-s3-cold.outputs.dotnet-install }}
+          S3_COLD_BUN_UL: ${{ needs.plakar-s3-cold.outputs.bun-upload }}
+          S3_COLD_DOT_UL: ${{ needs.plakar-s3-cold.outputs.dotnet-upload }}
+          S3_WARM_BUN_DL: ${{ needs.plakar-s3-warm.outputs.bun-download }}
+          S3_WARM_DOT_DL: ${{ needs.plakar-s3-warm.outputs.dotnet-download }}
+          S3_WARM_BUN_IN: ${{ needs.plakar-s3-warm.outputs.bun-install }}
+          S3_WARM_DOT_IN: ${{ needs.plakar-s3-warm.outputs.dotnet-install }}
+          S3_WARM_BUN_UL: ${{ needs.plakar-s3-warm.outputs.bun-upload }}
+          S3_WARM_DOT_UL: ${{ needs.plakar-s3-warm.outputs.dotnet-upload }}
+          S3_DELTA_BUN_DL: ${{ needs.plakar-s3-delta.outputs.bun-download }}
+          S3_DELTA_DOT_DL: ${{ needs.plakar-s3-delta.outputs.dotnet-download }}
+          S3_DELTA_BUN_IN: ${{ needs.plakar-s3-delta.outputs.bun-install }}
+          S3_DELTA_DOT_IN: ${{ needs.plakar-s3-delta.outputs.dotnet-install }}
+          S3_DELTA_BUN_UL: ${{ needs.plakar-s3-delta.outputs.bun-upload }}
+          S3_DELTA_DOT_UL: ${{ needs.plakar-s3-delta.outputs.dotnet-upload }}
         run: |
-          echo ""
-          echo "╔════════════════════════════════════════════════════════════════════════════════════════════╗"
-          echo "║                         Plakar Cache vs actions/cache — Results                           ║"
-          echo "╚════════════════════════════════════════════════════════════════════════════════════════════╝"
-
-          # Cache sizes
-          BUN_SIZE="${{ needs.plakar-cold.outputs.bun-size }}"
-          DOTNET_SIZE="${{ needs.plakar-cold.outputs.dotnet-size }}"
-          echo ""
-          echo "  Bun cache size:   ${BUN_SIZE:-?}"
-          echo "  NuGet cache size: ${DOTNET_SIZE:-?}"
-
-          # Helper: format as "32s (12+20)"
+          # --- helpers ---
+          # Normalize: empty/missing → 0 (keeps arithmetic safe even when S3 jobs skipped).
+          norm() { if [ -z "$1" ] || [ "$1" = "null" ]; then echo 0; else echo "$1"; fi; }
+          # Format "total (bun+dotnet)" or "—" when both are missing.
           fmt() {
-            local bun=${1:-0} dotnet=${2:-0}
+            local bun dotnet
+            bun=$(norm "$1"); dotnet=$(norm "$2")
             local total=$(( bun + dotnet ))
-            echo "${total}s (${bun}+${dotnet})"
+            if [ -z "$1" ] && [ -z "$2" ]; then echo "—"; else echo "${total}s (${bun}+${dotnet})"; fi
+          }
+          # Sum a set of values (missing treated as 0).
+          sum() {
+            local acc=0 v
+            for v in "$@"; do acc=$(( acc + $(norm "$v") )); done
+            echo "$acc"
+          }
+          # Look up job-total wall-clock time (seconds) by exact job name.
+          # Returns "—" when job was skipped / missing.
+          job_total() {
+            local name="$1"
+            # jq-free lookup to avoid tooling dependencies
+            echo "$JOB_TIMES" | python3 -c "
+          import json,sys,os
+          data=json.loads(sys.stdin.read() or '{}')
+          n=os.environ.get('JN','')
+          print(data.get(n, '—'))
+          " JN="$name" 2>/dev/null || echo "—"
+          }
+          # Format job total as "Xs" or "—"
+          fmt_total() {
+            local v="$1"
+            if [ "$v" = "—" ] || [ -z "$v" ]; then echo "—"; else echo "${v}s"; fi
           }
 
-          # Helper: print a table
+          print_row() {
+            # $1=label, $2..$5 = four column cells
+            printf "| %-32s | %-24s | %-24s | %-24s | %-24s |\n" "$1" "$2" "$3" "$4" "$5"
+          }
+
           print_table() {
-            local title="$1"
-            local P_BUN_DL=${2:-0} P_DOT_DL=${3:-0} GH_BUN_DL=${4:-0} GH_DOT_DL=${5:-0}
-            local P_BUN_IN=${6:-0} P_DOT_IN=${7:-0} GH_BUN_IN=${8:-0} GH_DOT_IN=${9:-0}
-            local P_BUN_UL=${10:-0} P_DOT_UL=${11:-0} GH_BUN_UL=${12:-0} GH_DOT_UL=${13:-0}
+            local title="$1"; shift
+            local P_BUN_DL="$1" P_DOT_DL="$2" GH_BUN_DL="$3" GH_DOT_DL="$4" GC_BUN_DL="$5" GC_DOT_DL="$6" S3_BUN_DL="$7" S3_DOT_DL="$8"
+            local P_BUN_IN="$9" P_DOT_IN="${10}" GH_BUN_IN="${11}" GH_DOT_IN="${12}" GC_BUN_IN="${13}" GC_DOT_IN="${14}" S3_BUN_IN="${15}" S3_DOT_IN="${16}"
+            local P_BUN_UL="${17}" P_DOT_UL="${18}" GH_BUN_UL="${19}" GH_DOT_UL="${20}" GC_BUN_UL="${21}" GC_DOT_UL="${22}" S3_BUN_UL="${23}" S3_DOT_UL="${24}"
+            local P_JOB="${25}" GH_JOB="${26}" GC_JOB="${27}" S3_JOB="${28}"
 
-            local P_DL=$(fmt $P_BUN_DL $P_DOT_DL)
-            local P_IN=$(fmt $P_BUN_IN $P_DOT_IN)
-            local P_UL=$(fmt $P_BUN_UL $P_DOT_UL)
-            local GH_DL=$(fmt $GH_BUN_DL $GH_DOT_DL)
-            local GH_IN=$(fmt $GH_BUN_IN $GH_DOT_IN)
-            local GH_UL=$(fmt $GH_BUN_UL $GH_DOT_UL)
+            local P_DL GH_DL GC_DL S3_DL P_IN GH_IN GC_IN S3_IN P_UL GH_UL GC_UL S3_UL
+            P_DL=$(fmt "$P_BUN_DL" "$P_DOT_DL");  GH_DL=$(fmt "$GH_BUN_DL" "$GH_DOT_DL")
+            GC_DL=$(fmt "$GC_BUN_DL" "$GC_DOT_DL"); S3_DL=$(fmt "$S3_BUN_DL" "$S3_DOT_DL")
+            P_IN=$(fmt "$P_BUN_IN" "$P_DOT_IN");  GH_IN=$(fmt "$GH_BUN_IN" "$GH_DOT_IN")
+            GC_IN=$(fmt "$GC_BUN_IN" "$GC_DOT_IN"); S3_IN=$(fmt "$S3_BUN_IN" "$S3_DOT_IN")
+            P_UL=$(fmt "$P_BUN_UL" "$P_DOT_UL");  GH_UL=$(fmt "$GH_BUN_UL" "$GH_DOT_UL")
+            GC_UL=$(fmt "$GC_BUN_UL" "$GC_DOT_UL"); S3_UL=$(fmt "$S3_BUN_UL" "$S3_DOT_UL")
 
-            local P_TOTAL=$(( P_BUN_DL + P_DOT_DL + P_BUN_IN + P_DOT_IN + P_BUN_UL + P_DOT_UL ))
-            local GH_TOTAL=$(( GH_BUN_DL + GH_DOT_DL + GH_BUN_IN + GH_DOT_IN + GH_BUN_UL + GH_DOT_UL ))
+            local P_TOTAL GH_TOTAL GC_TOTAL S3_TOTAL
+            P_TOTAL=$(sum  "$P_BUN_DL" "$P_DOT_DL" "$P_BUN_IN" "$P_DOT_IN" "$P_BUN_UL" "$P_DOT_UL")
+            GH_TOTAL=$(sum "$GH_BUN_DL" "$GH_DOT_DL" "$GH_BUN_IN" "$GH_DOT_IN" "$GH_BUN_UL" "$GH_DOT_UL")
+            GC_TOTAL=$(sum "$GC_BUN_DL" "$GC_DOT_DL" "$GC_BUN_IN" "$GC_DOT_IN" "$GC_BUN_UL" "$GC_DOT_UL")
+            S3_TOTAL=$(sum "$S3_BUN_DL" "$S3_DOT_DL" "$S3_BUN_IN" "$S3_DOT_IN" "$S3_BUN_UL" "$S3_DOT_UL")
 
             echo ""
-            echo "┌────────────────────────────────────────────────────────────────────────────────────────────┐"
-            printf "│  %-87s │\n" "$title"
-            echo "├───────────────────────────────┬──────────────────────────┬──────────────────────────┤"
-            printf "│ %-29s │ %-24s │ %-24s │\n" "" "Plakar" "actions/cache"
-            echo "├───────────────────────────────┼──────────────────────────┼──────────────────────────┤"
-            printf "│ %-29s │ %24s │ %24s │\n" "download cache (bun+dotnet)" "$P_DL" "$GH_DL"
-            printf "│ %-29s │ %24s │ %24s │\n" "install (bun+dotnet)" "$P_IN" "$GH_IN"
-            printf "│ %-29s │ %24s │ %24s │\n" "upload cache (bun+dotnet)" "$P_UL" "$GH_UL"
-            echo "├───────────────────────────────┼──────────────────────────┼──────────────────────────┤"
-            printf "│ %-29s │ %23ss │ %23ss │\n" "TOTAL" "$P_TOTAL" "$GH_TOTAL"
-            echo "└───────────────────────────────┴──────────────────────────┴──────────────────────────┘"
+            echo "### $title"
+            echo ""
+            print_row "" "Plakar (GH)" "actions/cache split" "actions/cache combined" "Plakar S3"
+            print_row "---" "---" "---" "---" "---"
+            print_row "download cache (bun+dotnet)"  "$P_DL" "$GH_DL" "$GC_DL" "$S3_DL"
+            print_row "install (bun+dotnet)"         "$P_IN" "$GH_IN" "$GC_IN" "$S3_IN"
+            print_row "upload cache (bun+dotnet)"    "$P_UL" "$GH_UL" "$GC_UL" "$S3_UL"
+            print_row "steps TOTAL"                  "${P_TOTAL}s" "${GH_TOTAL}s" "${GC_TOTAL}s" "${S3_TOTAL}s"
+            print_row "**job total (incl. post)**"   "$(fmt_total "$P_JOB")" "$(fmt_total "$GH_JOB")" "$(fmt_total "$GC_JOB")" "$(fmt_total "$S3_JOB")"
           }
 
-          print_table "1. COLD CACHE (first run — no cache)" \
-            "${{ needs.plakar-cold.outputs.bun-download }}" "${{ needs.plakar-cold.outputs.dotnet-download }}" \
-            "${{ needs.ghcache-cold.outputs.bun-download }}" "${{ needs.ghcache-cold.outputs.dotnet-download }}" \
-            "${{ needs.plakar-cold.outputs.bun-install }}" "${{ needs.plakar-cold.outputs.dotnet-install }}" \
-            "${{ needs.ghcache-cold.outputs.bun-install }}" "${{ needs.ghcache-cold.outputs.dotnet-install }}" \
-            "${{ needs.plakar-cold.outputs.bun-upload }}" "${{ needs.plakar-cold.outputs.dotnet-upload }}" \
-            "${{ needs.ghcache-cold.outputs.bun-upload }}" "${{ needs.ghcache-cold.outputs.dotnet-upload }}"
+          {
+            echo "# Plakar Cache vs actions/cache — Results"
+            echo ""
+            echo "**Bun cache size:** ${BUN_SIZE:-?}  —  **NuGet cache size:** ${DOTNET_SIZE:-?}"
+            echo ""
+            echo "The **job total (incl. post)** row shows wall-clock job duration fetched from the Actions API. It includes the post-step, where \`actions/cache@v4\` combined is expected to incur ~1–2 min of dead time due to the Node 20 socket leak (actions/toolkit#1578)."
 
-          print_table "2. WARM CACHE — UNCHANGED (exact key match)" \
-            "${{ needs.plakar-warm.outputs.bun-download }}" "${{ needs.plakar-warm.outputs.dotnet-download }}" \
-            "${{ needs.ghcache-warm.outputs.bun-download }}" "${{ needs.ghcache-warm.outputs.dotnet-download }}" \
-            "${{ needs.plakar-warm.outputs.bun-install }}" "${{ needs.plakar-warm.outputs.dotnet-install }}" \
-            "${{ needs.ghcache-warm.outputs.bun-install }}" "${{ needs.ghcache-warm.outputs.dotnet-install }}" \
-            "${{ needs.plakar-warm.outputs.bun-upload }}" "${{ needs.plakar-warm.outputs.dotnet-upload }}" \
-            "${{ needs.ghcache-warm.outputs.bun-upload }}" "${{ needs.ghcache-warm.outputs.dotnet-upload }}"
+            print_table "1. COLD CACHE (first run — no cache)" \
+              "$P_COLD_BUN_DL" "$P_COLD_DOT_DL" "$GH_COLD_BUN_DL" "$GH_COLD_DOT_DL" "$GC_COLD_BUN_DL" "$GC_COLD_DOT_DL" "$S3_COLD_BUN_DL" "$S3_COLD_DOT_DL" \
+              "$P_COLD_BUN_IN" "$P_COLD_DOT_IN" "$GH_COLD_BUN_IN" "$GH_COLD_DOT_IN" "$GC_COLD_BUN_IN" "$GC_COLD_DOT_IN" "$S3_COLD_BUN_IN" "$S3_COLD_DOT_IN" \
+              "$P_COLD_BUN_UL" "$P_COLD_DOT_UL" "$GH_COLD_BUN_UL" "$GH_COLD_DOT_UL" "0" "0" "$S3_COLD_BUN_UL" "$S3_COLD_DOT_UL" \
+              "$(job_total 'Plakar 1. Cold cache')" \
+              "$(job_total 'GH Cache 1. Cold cache')" \
+              "$(job_total 'GH Cache combined 1. Cold cache')" \
+              "$(job_total 'Plakar S3 1. Cold cache')"
 
-          print_table "3. WARM CACHE — CHANGED (bun deps added, nuget unchanged)" \
-            "${{ needs.plakar-delta.outputs.bun-download }}" "${{ needs.plakar-delta.outputs.dotnet-download }}" \
-            "${{ needs.ghcache-delta.outputs.bun-download }}" "${{ needs.ghcache-delta.outputs.dotnet-download }}" \
-            "${{ needs.plakar-delta.outputs.bun-install }}" "${{ needs.plakar-delta.outputs.dotnet-install }}" \
-            "${{ needs.ghcache-delta.outputs.bun-install }}" "${{ needs.ghcache-delta.outputs.dotnet-install }}" \
-            "${{ needs.plakar-delta.outputs.bun-upload }}" "${{ needs.plakar-delta.outputs.dotnet-upload }}" \
-            "${{ needs.ghcache-delta.outputs.bun-upload }}" "${{ needs.ghcache-delta.outputs.dotnet-upload }}"
+            print_table "2. WARM CACHE — UNCHANGED (exact or prefix key match)" \
+              "$P_WARM_BUN_DL" "$P_WARM_DOT_DL" "$GH_WARM_BUN_DL" "$GH_WARM_DOT_DL" "$GC_WARM_BUN_DL" "$GC_WARM_DOT_DL" "$S3_WARM_BUN_DL" "$S3_WARM_DOT_DL" \
+              "$P_WARM_BUN_IN" "$P_WARM_DOT_IN" "$GH_WARM_BUN_IN" "$GH_WARM_DOT_IN" "$GC_WARM_BUN_IN" "$GC_WARM_DOT_IN" "$S3_WARM_BUN_IN" "$S3_WARM_DOT_IN" \
+              "$P_WARM_BUN_UL" "$P_WARM_DOT_UL" "$GH_WARM_BUN_UL" "$GH_WARM_DOT_UL" "0" "0" "$S3_WARM_BUN_UL" "$S3_WARM_DOT_UL" \
+              "$(job_total 'Plakar 2. Warm cache (no changes)')" \
+              "$(job_total 'GH Cache 2. Warm cache (no changes)')" \
+              "$(job_total 'GH Cache combined 2. Warm cache (no changes)')" \
+              "$(job_total 'Plakar S3 2. Warm cache (no changes)')"
+
+            print_table "3. WARM CACHE — CHANGED (bun deps added, nuget unchanged)" \
+              "$P_DELTA_BUN_DL" "$P_DELTA_DOT_DL" "$GH_DELTA_BUN_DL" "$GH_DELTA_DOT_DL" "$GC_DELTA_BUN_DL" "$GC_DELTA_DOT_DL" "$S3_DELTA_BUN_DL" "$S3_DELTA_DOT_DL" \
+              "$P_DELTA_BUN_IN" "$P_DELTA_DOT_IN" "$GH_DELTA_BUN_IN" "$GH_DELTA_DOT_IN" "$GC_DELTA_BUN_IN" "$GC_DELTA_DOT_IN" "$S3_DELTA_BUN_IN" "$S3_DELTA_DOT_IN" \
+              "$P_DELTA_BUN_UL" "$P_DELTA_DOT_UL" "$GH_DELTA_BUN_UL" "$GH_DELTA_DOT_UL" "0" "0" "$S3_DELTA_BUN_UL" "$S3_DELTA_DOT_UL" \
+              "$(job_total 'Plakar 3. Warm cache (with changes)')" \
+              "$(job_total 'GH Cache 3. Warm cache (with changes)')" \
+              "$(job_total 'GH Cache combined 3. Warm cache (with changes)')" \
+              "$(job_total 'Plakar S3 3. Warm cache (with changes)')"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
